@@ -1,0 +1,15 @@
+# Helm
+charts/*/charts/
+*.tgz
+
+# Secrets en clair et accès au cluster
+*.dec.yaml
+*.key
+kubeconfig*
+.env
+
+# Éditeurs et OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
