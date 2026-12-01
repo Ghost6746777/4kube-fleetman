@@ -1,4 +1,4 @@
-# Valeurs propres à fleetman-mongodb
+# Valeurs propres a fleetman-mongodb
 
 replicaCount: 1
 
@@ -18,7 +18,18 @@ service:
     - name: mongodb
       port: 27017
 
-env: []
+# Les identifiants viennent du Secret fleetman-mongodb, jamais du chart.
+env:
+  - name: MONGO_INITDB_ROOT_USERNAME
+    valueFrom:
+      secretKeyRef:
+        name: fleetman-mongodb
+        key: MONGO_INITDB_ROOT_USERNAME
+  - name: MONGO_INITDB_ROOT_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: fleetman-mongodb
+        key: MONGO_INITDB_ROOT_PASSWORD
 
 resources:
   requests:
@@ -28,7 +39,7 @@ resources:
     cpu: 500m
     memory: 512Mi
 
-# Sondes TCP : vérifier que le port répond suffit, pas besoin des identifiants.
+# Sondes TCP : verifier que le port repond suffit, pas besoin des identifiants.
 startupProbe:
   tcpSocket:
     port: mongodb
@@ -43,8 +54,8 @@ readinessProbe:
     port: mongodb
   periodSeconds: 5
 
-# Volume qui garde les données quand le Pod est recréé.
-# storageClassName vide : on prend la StorageClass par défaut du cluster.
+# Volume qui garde les donnees quand le Pod est recree.
+# storageClassName vide : on prend la StorageClass par defaut du cluster.
 persistence:
   enabled: true
   size: 1Gi
