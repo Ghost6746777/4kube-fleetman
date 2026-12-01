@@ -1,0 +1,54 @@
+# Valeurs propres à fleetman-mongodb
+
+replicaCount: 1
+
+image:
+  repository: mongo
+  tag: "8.0.38"
+  pullPolicy: IfNotPresent
+
+ports:
+  - name: mongodb
+    containerPort: 27017
+
+service:
+  enabled: true
+  type: ClusterIP
+  ports:
+    - name: mongodb
+      port: 27017
+
+env: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Sondes TCP : vérifier que le port répond suffit, pas besoin des identifiants.
+startupProbe:
+  tcpSocket:
+    port: mongodb
+  periodSeconds: 5
+  failureThreshold: 24
+livenessProbe:
+  tcpSocket:
+    port: mongodb
+  periodSeconds: 10
+readinessProbe:
+  tcpSocket:
+    port: mongodb
+  periodSeconds: 5
+
+podSecurityContext: {}
+securityContext: {}
+volumes: []
+volumeMounts: []
+
+nodeSelector:
+  kubernetes.io/arch: amd64
+affinity: {}
+topologySpreadConstraints: []
