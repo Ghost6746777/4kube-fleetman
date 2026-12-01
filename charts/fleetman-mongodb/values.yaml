@@ -43,10 +43,24 @@ readinessProbe:
     port: mongodb
   periodSeconds: 5
 
+# Volume qui garde les données quand le Pod est recréé.
+# storageClassName vide : on prend la StorageClass par défaut du cluster.
+persistence:
+  enabled: true
+  size: 1Gi
+  accessMode: ReadWriteOnce
+  storageClassName: ""
+
 podSecurityContext: {}
 securityContext: {}
-volumes: []
-volumeMounts: []
+
+volumes:
+  - name: data
+    persistentVolumeClaim:
+      claimName: fleetman-mongodb
+volumeMounts:
+  - name: data
+    mountPath: /data/db
 
 nodeSelector:
   kubernetes.io/arch: amd64
