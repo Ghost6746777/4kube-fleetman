@@ -1,0 +1,10 @@
+apiVersion: v2
+name: fleetman-queue
+description: File de messages Apache ActiveMQ qui reçoit et transmet les positions
+type: application
+version: 0.1.0
+appVersion: "1.1.0"
+dependencies:
+  - name: fleetman-lib
+    version: 0.1.0
+    repository: file://../fleetman-lib

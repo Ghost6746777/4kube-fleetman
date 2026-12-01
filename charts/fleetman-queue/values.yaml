@@ -1,0 +1,59 @@
+# Valeurs propres à fleetman-queue (ActiveMQ)
+
+replicaCount: 1
+
+image:
+  repository: supinf04kube/queue
+  tag: "1.1.0"          # x86-64 (amd64). Utiliser 1.0.1 pour ARM64.
+  pullPolicy: IfNotPresent
+
+ports:
+  - name: admin         # console web ActiveMQ
+    containerPort: 8161
+  - name: openwire      # port utilisé par le simulator et le tracker
+    containerPort: 61616
+
+service:
+  enabled: true
+  type: ClusterIP
+  ports:
+    - name: admin
+      port: 8161
+    - name: openwire
+      port: 61616
+
+env: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# ActiveMQ met du temps à démarrer : la startupProbe laisse jusqu'à 2 min.
+startupProbe:
+  tcpSocket:
+    port: openwire
+  periodSeconds: 5
+  failureThreshold: 24
+livenessProbe:
+  tcpSocket:
+    port: openwire
+  periodSeconds: 10
+readinessProbe:
+  tcpSocket:
+    port: openwire
+  periodSeconds: 5
+
+# Rempli plus tard par le bloc C (sécurité)
+podSecurityContext: {}
+securityContext: {}
+volumes: []
+volumeMounts: []
+
+nodeSelector:
+  kubernetes.io/arch: amd64
+affinity: {}
+topologySpreadConstraints: []
