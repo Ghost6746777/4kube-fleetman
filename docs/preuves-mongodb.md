@@ -44,3 +44,30 @@ $ kubectl exec -n fleetman deploy/fleetman-mongodb -- mongosh --quiet --eval "db
 
 Même `_id` avant et après : les données sont dans le volume monté sur
 `/data/db`, pas dans le conteneur.
+## Secret chiffré
+
+Le chart ne contient aucun identifiant : il lit le Secret `fleetman-mongodb`
+par `secretKeyRef`. Le Secret est versionné chiffré dans
+`manifests/fleetman-mongodb-sealedsecret.yaml`
+(Sealed Secrets, chart 2.22.0, kubeseal 0.41.2).
+
+Authentification active sur la base :
+
+```
+$ kubectl exec -n fleetman deploy/fleetman-mongodb -- mongosh --quiet --eval "db.getSiblingDB('fleetman').vehicules.find().toArray()"
+MongoServerError: Command find requires authentication
+```
+
+Le contrôleur recrée le Secret à partir du seul fichier chiffré :
+
+```
+$ kubectl delete secret fleetman-mongodb -n fleetman
+secret "fleetman-mongodb" deleted from fleetman namespace
+
+$ kubectl apply -f manifests\fleetman-mongodb-sealedsecret.yaml
+sealedsecret.bitnami.com/fleetman-mongodb created
+
+$ kubectl get secret fleetman-mongodb -n fleetman
+NAME               TYPE     DATA   AGE
+fleetman-mongodb   Opaque   2      13s
+```
