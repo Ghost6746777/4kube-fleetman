@@ -1,0 +1,65 @@
+# Values du chart Helm officiel argo-cd (https://argoproj.github.io/argo-helm).
+# Version figée dans install.sh (ARGOCD_CHART_VERSION) et dans apps/argocd.yaml :
+# les deux doivent rester identiques.
+
+global:
+  domain: argocd.local
+
+configs:
+  params:
+    # Interface servie en HTTP derrière kubectl port-forward (cluster local).
+    server.insecure: true
+  cm:
+    # Vérifie le dépôt toutes les 60 s au lieu de 180 s.
+    timeout.reconciliation: 60s
+    # Santé des Applications enfants : sans ce bloc, les sync-waves du motif
+    # app of apps n'attendent pas qu'une Application soit vraiment saine.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil then
+        if obj.status.health ~= nil then
+          hs.status = obj.status.health.status
+          if obj.status.health.message ~= nil then
+            hs.message = obj.status.health.message
+          end
+        end
+      end
+      return hs
+
+# Ressources modestes pour un cluster local
+controller:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+repoServer:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+server:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+redis:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+# Composants inutiles ici
+dex:
+  enabled: false
+notifications:
+  enabled: false

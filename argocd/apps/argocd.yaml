@@ -1,0 +1,32 @@
+# Argo CD se gère lui-même : même chart, même version figée et mêmes values
+# que l'installation initiale (argocd/install.sh).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argocd
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  project: default
+  sources:
+    - repoURL: https://argoproj.github.io/argo-helm
+      chart: argo-cd
+      targetRevision: 10.8.4
+      helm:
+        releaseName: argocd
+        valueFiles:
+          - $values/argocd/values.yaml
+    - repoURL: https://github.com/Ghost6746777/4kube-fleetman.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      # Pas de prune sur Argo CD lui-même : une erreur de values ne doit pas le supprimer.
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true

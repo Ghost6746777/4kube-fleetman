@@ -1,0 +1,31 @@
+# Application racine du motif "app of apps".
+# Une fois Argo CD installé, c'est la SEULE commande à lancer :
+#   kubectl apply -f argocd/root-app.yaml
+# Elle déploie toutes les Applications du dossier argocd/apps,
+# qui déploient à leur tour tout le reste.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Ghost6746777/4kube-fleetman.git
+    targetRevision: main
+    path: argocd/apps
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
