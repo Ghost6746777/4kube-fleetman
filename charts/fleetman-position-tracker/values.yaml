@@ -1,0 +1,88 @@
+# Valeurs propres à fleetman-position-tracker
+
+# Deux réplicas : le tracker ne garde rien en mémoire (tout est dans MongoDB),
+# il peut donc tourner sur deux nœuds différents pour résister à une panne.
+replicaCount: 2
+
+strategy: {}
+
+image:
+  repository: supinf04kube/position-tracker
+  tag: "1.1.0"          # x86-64 (amd64). Utiliser 1.0.1 pour ARM64.
+  pullPolicy: IfNotPresent
+
+ports:
+  - name: http
+    containerPort: 8080
+
+service:
+  enabled: true
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8080
+
+env:
+  - name: SPRING_PROFILES_ACTIVE
+    value: production-microservice
+  # Remplace fleetman-queue.default.svc.cluster.local du profil Spring
+  - name: SPRING_ACTIVEMQ_BROKER_URL
+    value: "tcp://fleetman-queue.{{ .Release.Namespace }}.svc.cluster.local:61616"
+  # Remplace fleetman-mongodb.default.svc.cluster.local du profil Spring
+  - name: SPRING_DATA_MONGODB_HOST
+    value: "fleetman-mongodb.{{ .Release.Namespace }}.svc.cluster.local"
+  # Identifiants lus dans le Secret créé par le bloc B
+  - name: SPRING_DATA_MONGODB_USERNAME
+    valueFrom:
+      secretKeyRef:
+        name: fleetman-mongodb
+        key: MONGO_INITDB_ROOT_USERNAME
+  - name: SPRING_DATA_MONGODB_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: fleetman-mongodb
+        key: MONGO_INITDB_ROOT_PASSWORD
+  # L'utilisateur root de MongoDB est créé dans la base "admin"
+  - name: SPRING_DATA_MONGODB_AUTHENTICATION_DATABASE
+    value: admin
+  - name: JAVA_TOOL_OPTIONS
+    value: "-XX:MaxRAMPercentage=75.0"
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Spring Boot met du temps à démarrer : jusqu'à 2 min avant les autres sondes.
+startupProbe:
+  tcpSocket:
+    port: http
+  periodSeconds: 5
+  failureThreshold: 24
+# Vivant si le port répond (ne dépend pas de MongoDB, pour éviter
+# des redémarrages en cascade quand la base est indisponible).
+livenessProbe:
+  tcpSocket:
+    port: http
+  periodSeconds: 10
+# Prêt si l'API répond réellement (ce qui suppose MongoDB joignable).
+readinessProbe:
+  httpGet:
+    path: /vehicles/
+    port: http
+  periodSeconds: 10
+  timeoutSeconds: 5
+
+# Rempli plus tard par le bloc C (sécurité)
+podSecurityContext: {}
+securityContext: {}
+volumes: []
+volumeMounts: []
+
+nodeSelector:
+  kubernetes.io/arch: amd64
+affinity: {}
+topologySpreadConstraints: []

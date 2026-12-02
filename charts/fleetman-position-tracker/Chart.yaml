@@ -1,0 +1,10 @@
+apiVersion: v2
+name: fleetman-position-tracker
+description: Application Spring Boot qui consomme les positions, les stocke dans MongoDB et les expose en REST
+type: application
+version: 0.1.0
+appVersion: "1.1.0"
+dependencies:
+  - name: fleetman-lib
+    version: 0.2.0
+    repository: file://../fleetman-lib
