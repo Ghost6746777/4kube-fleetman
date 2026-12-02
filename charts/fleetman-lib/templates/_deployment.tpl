@@ -20,6 +20,11 @@ spec:
       {{- include "fleetman-lib.selectorLabels" . | nindent 6 }}
   template:
     metadata:
+      {{- if and .Values.configMap .Values.configMap.enabled }}
+      annotations:
+        {{- /* redémarre les Pods quand la configuration change */}}
+        checksum/config: {{ include "fleetman-lib.configmap" . | sha256sum }}
+      {{- end }}
       labels:
         {{- include "fleetman-lib.labels" . | nindent 8 }}
     spec:

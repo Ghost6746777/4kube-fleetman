@@ -2,4 +2,4 @@ apiVersion: v2
 name: fleetman-lib
 description: Library chart factorisant les modèles communs aux composants Fleetman
 type: library
-version: 0.2.0
+version: 0.3.0
