@@ -1,0 +1,84 @@
+# Valeurs propres a fleetman-mongodb
+
+replicaCount: 1
+
+# Recreate : le nouveau Pod demarre seulement apres l'arret de l'ancien.
+# Sinon il echoue sur le verrou /data/db/mongod.lock.
+strategy:
+  type: Recreate
+
+image:
+  repository: mongo
+  tag: "8.0.38"
+  pullPolicy: IfNotPresent
+
+ports:
+  - name: mongodb
+    containerPort: 27017
+
+service:
+  enabled: true
+  type: ClusterIP
+  ports:
+    - name: mongodb
+      port: 27017
+
+# Les identifiants viennent du Secret fleetman-mongodb, jamais du chart.
+env:
+  - name: MONGO_INITDB_ROOT_USERNAME
+    valueFrom:
+      secretKeyRef:
+        name: fleetman-mongodb
+        key: MONGO_INITDB_ROOT_USERNAME
+  - name: MONGO_INITDB_ROOT_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: fleetman-mongodb
+        key: MONGO_INITDB_ROOT_PASSWORD
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Sondes TCP : verifier que le port repond suffit, pas besoin des identifiants.
+startupProbe:
+  tcpSocket:
+    port: mongodb
+  periodSeconds: 5
+  failureThreshold: 24
+livenessProbe:
+  tcpSocket:
+    port: mongodb
+  periodSeconds: 10
+readinessProbe:
+  tcpSocket:
+    port: mongodb
+  periodSeconds: 5
+
+# Volume qui garde les donnees quand le Pod est recree.
+# storageClassName vide : on prend la StorageClass par defaut du cluster.
+persistence:
+  enabled: true
+  size: 1Gi
+  accessMode: ReadWriteOnce
+  storageClassName: ""
+
+podSecurityContext: {}
+securityContext: {}
+
+volumes:
+  - name: data
+    persistentVolumeClaim:
+      claimName: fleetman-mongodb
+volumeMounts:
+  - name: data
+    mountPath: /data/db
+
+nodeSelector:
+  kubernetes.io/arch: amd64
+affinity: {}
+topologySpreadConstraints: []
