@@ -7,7 +7,7 @@ replicaCount: 2
 strategy: {}
 
 image:
-  repository: supinf04kube/web-app
+  repository: supinfo4kube/web-app
   tag: "1.1.0"          # x86-64 (amd64). Utiliser 1.0.0 pour ARM64.
   pullPolicy: IfNotPresent
 
