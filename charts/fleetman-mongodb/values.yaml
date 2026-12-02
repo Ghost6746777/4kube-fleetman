@@ -2,6 +2,11 @@
 
 replicaCount: 1
 
+# Recreate : le nouveau Pod demarre seulement apres l'arret de l'ancien.
+# Sinon il echoue sur le verrou /data/db/mongod.lock.
+strategy:
+  type: Recreate
+
 image:
   repository: mongo
   tag: "8.0.38"
