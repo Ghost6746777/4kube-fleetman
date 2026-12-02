@@ -8,7 +8,7 @@ replicaCount: 1
 strategy: {}
 
 image:
-  repository: supinf04kube/position-simulator
+  repository: supinfo4kube/position-simulator
   tag: "1.1.0"          # x86-64 (amd64). Utiliser 1.0.1 pour ARM64.
   pullPolicy: IfNotPresent
 
