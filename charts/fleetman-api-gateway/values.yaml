@@ -62,4 +62,13 @@ volumeMounts: []
 nodeSelector:
   kubernetes.io/arch: amd64
 affinity: {}
-topologySpreadConstraints: []
+# Repartit les replicas sur des noeuds differents quand c'est possible.
+# ScheduleAnyway (et non DoNotSchedule) : si un noeud tombe, le Pod perdu
+# peut quand meme etre recree sur un noeud qui en heberge deja un.
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: fleetman-api-gateway
