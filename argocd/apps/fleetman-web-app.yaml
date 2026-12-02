@@ -1,0 +1,43 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fleetman-web-app
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Ghost6746777/4kube-fleetman.git
+    targetRevision: main
+    path: charts/fleetman-web-app
+    helm:
+      releaseName: fleetman-web-app
+      valueFiles:
+        - values.yaml
+      # Réglages propres à NOTRE cluster (kind sur Mac Apple Silicon = ARM64).
+      # Le chart reste générique ; c'est ici, côté GitOps, qu'on adapte l'environnement.
+      valuesObject:
+        image:
+          tag: "1.0.0"  # exception du sujet : la web-app ARM64 est en 1.0.0
+        nodeSelector:
+          kubernetes.io/arch: arm64
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: fleetman
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      # Provisoire : quand manifests/ (namespace avec labels Pod Security) sera sur main,
+      # passer à CreateNamespace=false.
+      - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

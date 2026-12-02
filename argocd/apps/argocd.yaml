@@ -25,8 +25,9 @@ spec:
     namespace: argocd
   syncPolicy:
     automated:
-      # Pas de prune sur Argo CD lui-même : une erreur de values ne doit pas le supprimer.
-      prune: false
+      # prune comme pour toutes les Applications (exigence du sujet) : seules les ressources
+      # retirées du chart ou des values sont supprimées, jamais Argo CD dans son ensemble.
+      prune: true
       selfHeal: true
     syncOptions:
       - ServerSideApply=true
