@@ -1,0 +1,125 @@
+# Valeurs propres à fleetman-web-app (nginx servant l'application Angular)
+
+# Deux réplicas : nginx est sans état, l'interface reste disponible
+# si l'un des nœuds worker tombe.
+replicaCount: 2
+
+strategy: {}
+
+image:
+  repository: supinfo4kube/web-app
+  tag: "1.1.0"          # x86-64 (amd64). Utiliser 1.0.0 pour ARM64.
+  pullPolicy: IfNotPresent
+
+# nginx écoute sur 8080 (voir nginx.conf ci-dessous) : un utilisateur
+# non-root ne peut pas toujours ouvrir un port inférieur à 1024.
+ports:
+  - name: http
+    containerPort: 8080
+
+# Le Service garde le port 80 pour la Gateway (bloc C) et renvoie vers 8080.
+service:
+  enabled: true
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+
+env: []
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 32Mi
+  limits:
+    cpu: 200m
+    memory: 128Mi
+
+startupProbe:
+  httpGet:
+    path: /
+    port: http
+  periodSeconds: 5
+  failureThreshold: 12
+livenessProbe:
+  tcpSocket:
+    port: http
+  periodSeconds: 10
+readinessProbe:
+  httpGet:
+    path: /
+    port: http
+  periodSeconds: 5
+
+# Remplace le nginx.conf de l'image, qui pointe vers
+# fleetman-api-gateway.default.svc.cluster.local.
+# Le contenu passe par tpl : {{ .Release.Namespace }} est remplacé au rendu.
+configMap:
+  enabled: true
+  data:
+    nginx.conf: |
+      # Fichiers temporaires et PID dans /tmp : le reste du système
+      # de fichiers pourra être en lecture seule (bloc C).
+      pid /tmp/nginx.pid;
+
+      events {
+        worker_connections  4096;
+      }
+
+      http {
+        client_body_temp_path /tmp/client_temp;
+        proxy_temp_path       /tmp/proxy_temp;
+        fastcgi_temp_path     /tmp/fastcgi_temp;
+        uwsgi_temp_path       /tmp/uwsgi_temp;
+        scgi_temp_path        /tmp/scgi_temp;
+
+        map $http_upgrade $connection_upgrade {
+          default upgrade;
+          ''      close;
+        }
+
+        include /etc/nginx/mime.types;
+
+        server {
+          listen 8080;
+
+          location /api/ {
+            proxy_set_header   Host $host;
+            proxy_set_header   X-Real-IP $remote_addr;
+            proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header   X-Forwarded-Proto $scheme;
+            proxy_pass         http://fleetman-api-gateway.{{ .Release.Namespace }}.svc.cluster.local:8080/;
+            proxy_read_timeout 90;
+            proxy_http_version 1.1;
+            proxy_set_header   Upgrade $http_upgrade;
+            proxy_set_header   Connection $connection_upgrade;
+          }
+
+          location / {
+            root /usr/share/nginx/html;
+          }
+        }
+      }
+
+# Le fichier du ConfigMap remplace /etc/nginx/nginx.conf de l'image.
+# Bloc C : ajouter les volumes emptyDir (ex. /tmp) À LA SUITE de ceux-ci,
+# sans supprimer le volume nginx-config.
+volumes:
+  - name: nginx-config
+    configMap:
+      name: fleetman-web-app-config
+volumeMounts:
+  - name: nginx-config
+    mountPath: /etc/nginx/nginx.conf
+    subPath: nginx.conf
+    readOnly: true
+
+# Rempli plus tard par le bloc C (sécurité)
+podSecurityContext: {}
+securityContext: {}
+
+nodeSelector:
+  kubernetes.io/arch: amd64
+affinity: {}
+topologySpreadConstraints: []

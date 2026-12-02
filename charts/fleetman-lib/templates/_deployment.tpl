@@ -11,11 +11,20 @@ metadata:
     {{- include "fleetman-lib.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  {{- with .Values.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "fleetman-lib.selectorLabels" . | nindent 6 }}
   template:
     metadata:
+      {{- if and .Values.configMap .Values.configMap.enabled }}
+      annotations:
+        {{- /* redémarre les Pods quand la configuration change */}}
+        checksum/config: {{ include "fleetman-lib.configmap" . | sha256sum }}
+      {{- end }}
       labels:
         {{- include "fleetman-lib.labels" . | nindent 8 }}
     spec:
@@ -49,7 +58,8 @@ spec:
           {{- end }}
           {{- with .Values.env }}
           env:
-            {{- toYaml . | nindent 12 }}
+            {{- /* tpl permet d utiliser .Release.Namespace dans les values */}}
+            {{- tpl (toYaml .) $ | nindent 12 }}
           {{- end }}
           {{- with .Values.resources }}
           resources:

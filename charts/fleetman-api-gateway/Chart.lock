@@ -1,0 +1,6 @@
+dependencies:
+- name: fleetman-lib
+  repository: file://../fleetman-lib
+  version: 0.3.0
+digest: sha256:2859eaf84740c542d9a7eff510b2c8b64aaedf96ddfe1d9cba85e54cd8ed44da
+generated: "2026-12-02T11:45:37.89304729Z"

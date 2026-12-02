@@ -1,0 +1,55 @@
+# Valeurs propres à fleetman-position-simulator
+
+# Un seul réplica : deux simulateurs enverraient chacun les positions
+# des mêmes véhicules, ce qui donnerait des trajets en double et incohérents.
+# En cas de panne de son nœud, le Pod est recréé sur un autre worker.
+replicaCount: 1
+
+strategy: {}
+
+image:
+  repository: supinfo4kube/position-simulator
+  tag: "1.1.0"          # x86-64 (amd64). Utiliser 1.0.1 pour ARM64.
+  pullPolicy: IfNotPresent
+
+# Le simulateur n'a pas de serveur web : il ne fait qu'envoyer des messages
+# à la queue. Aucun port à ouvrir, aucun Service à créer.
+ports: []
+
+service:
+  enabled: false
+
+env:
+  - name: SPRING_PROFILES_ACTIVE
+    value: production-microservice
+  # Remplace fleetman-queue.default.svc.cluster.local du profil Spring
+  - name: SPRING_ACTIVEMQ_BROKER_URL
+    value: "tcp://fleetman-queue.{{ .Release.Namespace }}.svc.cluster.local:61616"
+  # La JVM utilise au plus 75 % de la limite mémoire du conteneur
+  - name: JAVA_TOOL_OPTIONS
+    value: "-XX:MaxRAMPercentage=75.0"
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Pas de port HTTP ni TCP à sonder : si le processus Java s'arrête,
+# le conteneur s'arrête et Kubernetes le redémarre automatiquement.
+startupProbe: {}
+livenessProbe: {}
+readinessProbe: {}
+
+# Rempli plus tard par le bloc C (sécurité)
+podSecurityContext: {}
+securityContext: {}
+volumes: []
+volumeMounts: []
+
+nodeSelector:
+  kubernetes.io/arch: amd64
+affinity: {}
+topologySpreadConstraints: []
