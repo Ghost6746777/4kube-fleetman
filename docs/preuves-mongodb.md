@@ -3,15 +3,19 @@
 Cluster : Docker Desktop, 1 nœud, Kubernetes v1.36.1
 Installation : `helm install mongo charts/fleetman-mongodb -n fleetman`
 
+Les commandes `mongosh` ci-dessous passent par les identifiants de la base. Le
+mot de passe n'est pas recopié ici, il vient du Secret `fleetman-mongodb` :
+remplacer `<mot-de-passe>` par sa valeur.
+
 ## PVC liée à un volume
 
 ```
 $ kubectl get pods,pvc -n fleetman
 NAME                                    READY   STATUS    RESTARTS   AGE
-pod/fleetman-mongodb-558fcb5574-ff5ms   1/1     Running   0          67s
+pod/fleetman-mongodb-54c76c6bcd-hf2pq   1/1     Running   1          17h
 
 NAME                                     STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS
-persistentvolumeclaim/fleetman-mongodb   Bound    pvc-1cf682dc-a0a0-4e80-8c1e-361bf7d74a43   1Gi        RWO            hostpath
+persistentvolumeclaim/fleetman-mongodb   Bound    pvc-37724386-b9ff-42f8-8095-3e015d44b6e8   1Gi        RWO            hostpath
 ```
 
 Statut `Bound` : un volume de 1 Gi est attribué.
@@ -21,10 +25,10 @@ Statut `Bound` : un volume de 1 Gi est attribué.
 Insertion d'un document :
 
 ```
-$ kubectl exec -n fleetman deploy/fleetman-mongodb -- mongosh --quiet --eval "db.getSiblingDB('fleetman').vehicules.insertOne({nom:'camion-test'})"
+$ kubectl exec -n fleetman deploy/fleetman-mongodb -- mongosh -u fleetman -p '<mot-de-passe>' --authenticationDatabase admin --quiet --eval "db.getSiblingDB('fleetman').vehicules.insertOne({nom: 'bus-42', position: 'Caen'})"
 {
   acknowledged: true,
-  insertedId: ObjectId('6b0f4126a90c6584d6156cb5')
+  insertedId: ObjectId('6b104b3f5cbe7af1787fc88c')
 }
 ```
 
@@ -32,18 +36,29 @@ Suppression du Pod :
 
 ```
 $ kubectl delete pod -n fleetman -l app.kubernetes.io/name=fleetman-mongodb
-pod "fleetman-mongodb-558fcb5574-ff5ms" deleted from fleetman namespace
+pod "fleetman-mongodb-54c76c6bcd-hf2pq" deleted from fleetman namespace
+
+$ kubectl get pods -n fleetman
+NAME                                READY   STATUS    RESTARTS   AGE
+fleetman-mongodb-54c76c6bcd-6mxpx   1/1     Running   0          14s
 ```
 
 Relecture depuis le Pod recréé par le Deployment :
 
 ```
-$ kubectl exec -n fleetman deploy/fleetman-mongodb -- mongosh --quiet --eval "db.getSiblingDB('fleetman').vehicules.find().toArray()"
-[ { _id: ObjectId('6b0f4126a90c6584d6156cb5'), nom: 'camion-test' } ]
+$ kubectl exec -n fleetman deploy/fleetman-mongodb -- mongosh -u fleetman -p '<mot-de-passe>' --authenticationDatabase admin --quiet --eval "db.getSiblingDB('fleetman').vehicules.find().toArray()"
+[
+  {
+    _id: ObjectId('6b104b3f5cbe7af1787fc88c'),
+    nom: 'bus-42',
+    position: 'Caen'
+  }
+]
 ```
 
-Même `_id` avant et après : les données sont dans le volume monté sur
-`/data/db`, pas dans le conteneur.
+Même `_id` avant et après, sur un Pod dont le nom a changé : les données sont
+dans le volume monté sur `/data/db`, pas dans le conteneur.
+
 ## Secret chiffré
 
 Le chart ne contient aucun identifiant : il lit le Secret `fleetman-mongodb`
@@ -117,5 +132,5 @@ Deux solutions pour lever cette limite :
    complète des données, et l'élection d'un nouveau primaire est automatique.
 
 Les composants sans état (`web-app`, `api-gateway`, `position-tracker`), eux,
-tournent en plusieurs répliques réparties sur les nœuds : ils continuent de
-servir le trafic quand un worker tombe.
+n'ont aucun volume à suivre : ils sont recréés sur un autre nœud sans rien
+perdre, et leur nombre de répliques se règle dans leurs values.
