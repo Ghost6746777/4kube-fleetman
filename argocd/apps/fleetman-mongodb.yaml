@@ -1,0 +1,42 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fleetman-mongodb
+  namespace: argocd
+  annotations:
+    # Même vague que la queue : MongoDB doit tourner avant le tracker (vague 1).
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Ghost6746777/4kube-fleetman.git
+    targetRevision: main
+    path: charts/fleetman-mongodb
+    helm:
+      releaseName: fleetman-mongodb
+      valueFiles:
+        - values.yaml
+      # Réglage propre à NOTRE cluster (kind sur Mac Apple Silicon = ARM64).
+      # L'image mongo est multi-architecture : seul le nodeSelector change, pas le tag.
+      valuesObject:
+        nodeSelector:
+          kubernetes.io/arch: arm64
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: fleetman
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      # Provisoire : quand le namespace (labels Pod Security) sera dans manifests/,
+      # passer à CreateNamespace=false.
+      - CreateNamespace=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

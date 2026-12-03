@@ -1,0 +1,37 @@
+# Ressources du namespace qui ne sont pas dans un chart :
+# Secret MongoDB chiffré (SealedSecret), puis namespace, NetworkPolicies et Gateway.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fleetman-manifests
+  namespace: argocd
+  annotations:
+    # Après le contrôleur Sealed Secrets (vague -3), avant MongoDB (vague 0).
+    argocd.argoproj.io/sync-wave: "-2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Ghost6746777/4kube-fleetman.git
+    targetRevision: main
+    path: manifests
+    directory:
+      recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: fleetman
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # Le type SealedSecret n'existe qu'une fois le contrôleur installé (vague -3).
+      - SkipDryRunOnMissingResource=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
