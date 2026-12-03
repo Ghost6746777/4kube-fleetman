@@ -28,10 +28,11 @@ charts/
 ├── fleetman-position-simulator/
 ├── fleetman-position-tracker/
 ├── fleetman-api-gateway/
-└── fleetman-web-app/
+├── fleetman-web-app/
+└── fleetman-mongodb/              + templates/pvc.yaml (volume persistant)
 ```
 
-Toute la logique est dans `fleetman-lib`. Chaque chart de composant la déclare comme dépendance (`repository: file://../fleetman-lib`), et ses templates se limitent à une ligne, par exemple `{{ include "fleetman-lib.deployment" . }}`. Ce qui distingue les composants se trouve uniquement dans leur `values.yaml`.
+Toute la logique est dans `fleetman-lib`. Chaque chart de composant la déclare comme dépendance (`repository: file://../fleetman-lib`), et ses templates se limitent à une ligne, par exemple `{{ include "fleetman-lib.deployment" . }}`. Ce qui distingue les composants se trouve uniquement dans leur `values.yaml`. Seul `fleetman-mongodb` ajoute un template qui lui est propre, `pvc.yaml`, pour son PersistentVolumeClaim.
 
 ### Paramètres communs (`values.yaml`)
 
@@ -59,8 +60,11 @@ Un bloc laissé vide (`{}` ou `[]`) n'est pas rendu.
 | fleetman-position-tracker | 2 | 8080 | TCP 8080 ; prêt si `GET /vehicles/` répond |
 | fleetman-api-gateway | 2 | 8080 | TCP 8080 |
 | fleetman-web-app | 2 | 80 → 8080 | `GET /` |
+| fleetman-mongodb | 1 | 27017 | TCP 27017 |
 
-Les images sont celles du dépôt Docker Hub `supinfo4kube` (lettre « o »). Les charts ciblent par défaut x86-64 (`tag: 1.1.0`, `nodeSelector: kubernetes.io/arch: amd64`). Les Applications Argo CD surchargent ces deux valeurs pour un cluster ARM64 (`1.0.1`, et `1.0.0` pour web-app).
+Les images de l'application sont celles du dépôt Docker Hub `supinfo4kube` (lettre « o »). Les charts ciblent par défaut x86-64 (`tag: 1.1.0`, `nodeSelector: kubernetes.io/arch: amd64`). Les Applications Argo CD surchargent ces deux valeurs pour un cluster ARM64 (`1.0.1`, et `1.0.0` pour web-app). MongoDB utilise l'image officielle `mongo:8.0.38`, multi-architecture : seul son `nodeSelector` est surchargé.
+
+MongoDB tourne avec un seul réplica, la stratégie `Recreate` (l'ancien Pod libère le verrou `/data/db/mongod.lock` avant que le nouveau démarre) et un volume persistant de 1 Gi monté sur `/data/db`. Le détail et les preuves sont dans [docs/preuves-mongodb.md](docs/preuves-mongodb.md).
 
 Les applications Spring utilisent le profil `production-microservice`. Les ressources ont été choisies pour une JVM : `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75.0` limite le tas à 75 % de la limite mémoire. Une `startupProbe` laisse jusqu'à 2 minutes au démarrage avant que les autres sondes ne s'appliquent.
 
