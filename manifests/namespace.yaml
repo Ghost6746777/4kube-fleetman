@@ -1,0 +1,14 @@
+# Namespace de l'application avec le profil restricted des Pod Security Standards.
+# Pour l'instant en warn et audit : les violations sont signalées sans bloquer
+# les Pods, le temps d'adapter les charts. Le mode enforce viendra ensuite.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fleetman
+  annotations:
+    # Ne jamais supprimer le namespace (et donc le volume de MongoDB)
+    # si ce fichier disparaît du dépôt.
+    argocd.argoproj.io/sync-options: Prune=false
+  labels:
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
