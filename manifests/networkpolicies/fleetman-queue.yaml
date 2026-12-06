@@ -1,0 +1,24 @@
+# La queue reçoit les positions du simulator et les livre au tracker.
+# Elle n'initie aucune connexion.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fleetman-queue
+  namespace: fleetman
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: fleetman-queue
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: fleetman-position-simulator
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: fleetman-position-tracker
+      ports:
+        - protocol: TCP
+          port: 61616
