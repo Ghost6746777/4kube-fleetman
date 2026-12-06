@@ -103,21 +103,34 @@ configMap:
       }
 
 # Le fichier du ConfigMap remplace /etc/nginx/nginx.conf de l'image.
-# Bloc C : ajouter les volumes emptyDir (ex. /tmp) À LA SUITE de ceux-ci,
-# sans supprimer le volume nginx-config.
+# nginx écrit son PID et ses fichiers temporaires dans /tmp (voir nginx.conf) :
+# c'est le seul dossier inscriptible, le reste est en lecture seule.
 volumes:
   - name: nginx-config
     configMap:
       name: fleetman-web-app-config
+  - name: tmp
+    emptyDir: {}
 volumeMounts:
   - name: nginx-config
     mountPath: /etc/nginx/nginx.conf
     subPath: nginx.conf
     readOnly: true
+  - name: tmp
+    mountPath: /tmp
 
-# Rempli plus tard par le bloc C (sécurité)
-podSecurityContext: {}
-securityContext: {}
+# Utilisateur nginx de l'image : uid 100, gid 101 (docker run --entrypoint id ... nginx).
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 100
+  runAsGroup: 101
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
 
 nodeSelector:
   kubernetes.io/arch: amd64

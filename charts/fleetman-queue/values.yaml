@@ -50,11 +50,30 @@ readinessProbe:
     port: openwire
   periodSeconds: 5
 
-# Rempli plus tard par le bloc C (sécurité)
-podSecurityContext: {}
-securityContext: {}
-volumes: []
-volumeMounts: []
+# Utilisateur non-root et système de fichiers en lecture seule (profil restricted).
+# ActiveMQ doit pouvoir écrire dans data/ (PID, logs, base KahaDB) et dans tmp/
+# (java.io.tmpdir) : ces deux dossiers sont des emptyDir.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+volumes:
+  - name: data
+    emptyDir: {}
+  - name: tmp
+    emptyDir: {}
+volumeMounts:
+  - name: data
+    mountPath: /apache-activemq-5.17.3/data
+  - name: tmp
+    mountPath: /apache-activemq-5.17.3/tmp
 
 nodeSelector:
   kubernetes.io/arch: amd64
