@@ -104,6 +104,56 @@ Les archives générées par `helm dependency update` (`charts/*/charts/*.tgz`) 
 
 Après une modification de `fleetman-lib`, il faut incrémenter sa `version` dans `Chart.yaml`, la reporter dans la dépendance de chaque chart, puis relancer `helm dependency update`. Avec `file://`, la version demandée doit correspondre exactement.
 
+## Sécurité des Pods
+
+Le namespace `fleetman` applique le profil `restricted` des Pod Security Standards
+en mode `enforce` (`manifests/namespace.yaml`) : un Pod qui ne le respecte pas est
+refusé. Les modes `warn` et `audit` sont aussi activés.
+
+Tous les charts renseignent `podSecurityContext` et `securityContext` sur ce modèle
+(seul l'utilisateur change d'un composant à l'autre) :
+
+```yaml
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+```
+
+Les images de l'application ont été construites pour tourner en root. Pour trouver
+les dossiers qui doivent rester inscriptibles, chaque image a été lancée avec Docker
+dans les mêmes conditions (`--read-only --user 1000:1000 --cap-drop ALL
+--security-opt no-new-privileges`), en ajoutant un `--tmpfs` à chaque erreur
+`Read-only file system` ou `Permission denied`. Les dossiers trouvés sont montés en
+`emptyDir` :
+
+| Composant | Utilisateur | Dossiers inscriptibles | Raison |
+|---|---|---|---|
+| queue | 1000 | `/apache-activemq-5.17.3/data`, `/apache-activemq-5.17.3/tmp` | PID, logs et base KahaDB ; `java.io.tmpdir` |
+| position-simulator | 1000 | `/tmp` | dossier temporaire de la JVM |
+| position-tracker, api-gateway | 1000 | `/tmp` | dossier de travail de Tomcat |
+| web-app | 100 (nginx), groupe 101 | `/tmp` | PID et fichiers temporaires de nginx |
+| mongodb | 999 (mongodb) | `/tmp`, en plus du volume persistant `/data/db` | socket de mongod |
+
+Pour web-app et MongoDB, c'est l'utilisateur prévu par l'image qui est repris
+(`docker run --entrypoint id <image> nginx`) : il possède déjà les fichiers dont le
+processus a besoin, en particulier les données existantes de `/data/db`. Les images
+ARM64 (`1.0.1`, `1.0.0` pour web-app) ont été vérifiées de la même façon : même
+utilisateur nginx, même dossier ActiveMQ.
+
+Le dossier `data/` de la queue étant un `emptyDir`, les messages en attente sont
+perdus si son Pod est recréé, par exemple quand son nœud tombe. Pour Fleetman ce
+n'est pas gênant : le simulateur renvoie les positions en continu, et la carte se
+remet à jour dès que la nouvelle queue a démarré.
+
 ## Preuves de fonctionnement
 
 - [MongoDB : persistance des données, Secret chiffré, comportement en cas de panne](docs/preuves-mongodb.md)
+- [Sécurité des Pods : profil restricted, utilisateur non-root, système de fichiers en lecture seule](docs/preuves-securite.md)
