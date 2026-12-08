@@ -1,0 +1,39 @@
+# Implémentation de la Gateway API choisie par le groupe : Envoy Gateway.
+# Chart Helm officiel publié en OCI sur Docker Hub, en version figée.
+# Le chart installe aussi les CRDs de la Gateway API (Gateway, HTTPRoute...),
+# dont ont besoin les manifests de manifests/ (vague -2).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: envoy-gateway
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    # Source OCI native d'Argo CD : pour un chart Helm en OCI, path vaut toujours "."
+    repoURL: oci://registry-1.docker.io/envoyproxy/gateway-helm
+    path: .
+    targetRevision: v1.8.0
+    helm:
+      releaseName: envoy-gateway
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: envoy-gateway-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # Les CRDs de la Gateway API sont trop volumineuses pour un apply classique.
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
