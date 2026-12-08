@@ -76,11 +76,25 @@ readinessProbe:
   periodSeconds: 10
   timeoutSeconds: 5
 
-# Rempli plus tard par le bloc C (sécurité)
-podSecurityContext: {}
-securityContext: {}
-volumes: []
-volumeMounts: []
+# Non-root et système de fichiers en lecture seule (profil restricted).
+# Tomcat crée son dossier de travail dans /tmp au démarrage : emptyDir.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+volumes:
+  - name: tmp
+    emptyDir: {}
+volumeMounts:
+  - name: tmp
+    mountPath: /tmp
 
 nodeSelector:
   kubernetes.io/arch: amd64
