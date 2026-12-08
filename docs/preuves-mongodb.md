@@ -97,129 +97,29 @@ fleetman-mongodb   Opaque   2      13s
 
 ## Comportement en cas de panne d'un nœud worker
 
-Test réalisé sur le cluster de démonstration (kind, un control-plane et trois
-workers) en coupant `fleetman-worker2`, le nœud qui hébergeait MongoDB.
+Le test complet, avec le nœud coupé et les sorties minute par minute, est dans
+[preuves-panne.md](preuves-panne.md). Cette section explique ce qu'il implique
+pour les deux composants qui ne sont pas interchangeables.
 
-### Répartition des Pods avant la panne
+### MongoDB
 
-```
-$ kubectl get pods -o wide -n fleetman
-NAME                                           READY   STATUS    RESTARTS   AGE   IP           NODE
-fleetman-api-gateway-755dd684f6-nwpp4          1/1     Running   0          12m   10.244.1.8   fleetman-worker
-fleetman-api-gateway-755dd684f6-vj4fm          1/1     Running   0          12m   10.244.2.5   fleetman-worker3
-fleetman-mongodb-777c56bf85-r9qzb              1/1     Running   0          15m   10.244.3.6   fleetman-worker2
-fleetman-position-simulator-6ff8ddf979-mlmml   1/1     Running   0          34m   10.244.2.4   fleetman-worker3
-fleetman-position-tracker-7f4985b954-pz2lv     1/1     Running   0          34m   10.244.3.4   fleetman-worker2
-fleetman-position-tracker-7f4985b954-st5dc     1/1     Running   0          34m   10.244.1.6   fleetman-worker
-fleetman-queue-65c7db7f4b-4fmnx                1/1     Running   0          49m   10.244.1.5   fleetman-worker
-fleetman-web-app-597c846bf8-k6pz6              1/1     Running   0          11m   10.244.2.6   fleetman-worker3
-fleetman-web-app-597c846bf8-zgs86              1/1     Running   0          11m   10.244.3.7   fleetman-worker2
-```
+Le chart déclare `replicaCount: 1` et `strategy: Recreate`. Deux instances de
+mongod ne peuvent pas partager le même volume : la seconde échoue sur le verrou
+`/data/db/mongod.lock`.
 
-`api-gateway`, `position-tracker` et `web-app` ont deux répliques placées sur deux
-nœuds différents, grâce aux `topologySpreadConstraints`. MongoDB n'a qu'une seule
-instance, ici sur `fleetman-worker2`.
+Le PersistentVolume vient d'un provisionneur local. Le volume est donc sur le
+disque d'un seul nœud, et le PV porte une affinité vers ce nœud. Quand il tombe,
+le Pod ne peut être planifié nulle part ailleurs et reste `Pending`. Les données
+ne sont pas perdues pour autant, elles restent sur le disque, et le Pod redémarre
+au retour du nœud.
 
-Un marqueur est écrit dans la base avant de couper le nœud :
+Conséquence sur le reste de la chaîne : le `position-tracker` dépend de la base.
+Sa sonde de readiness échoue, y compris sur la réplique qui tourne sur un nœud
+sain, et le Service se retrouve sans endpoint. L'interface reste joignable, mais
+la carte ne reçoit plus de positions tant que la base est indisponible.
 
-```
-{
-  acknowledged: true,
-  insertedId: ObjectId('6b107d1d5219c5d8461e77bd')
-}
-
-preuve.panne : 1 documents
-test.vehiclePosition : 10814 documents
-```
-
-### Pendant la panne
-
-`fleetman-worker2` passe en `NotReady`, mais pendant cinq minutes ses Pods
-continuent de s'afficher en `Running` :
-
-```
-$ kubectl get nodes
-fleetman-worker2         NotReady   <none>   5d9h   v1.37.0
-
-$ kubectl get pods -o wide -n fleetman
-fleetman-mongodb-777c56bf85-r9qzb            1/1   Running   0   17m   10.244.3.6   fleetman-worker2
-fleetman-position-tracker-7f4985b954-st5dc   0/1   Running   0   36m   10.244.1.6   fleetman-worker
-```
-
-Kubernetes ne sait pas si le nœud est mort ou seulement injoignable. Il attend
-cinq minutes, la tolérance par défaut sur `node.kubernetes.io/unreachable`, avant
-d'expulser ses Pods. C'est ce qui se produit à la cinquième minute :
-
-```
-fleetman-mongodb-777c56bf85-hhmg4            0/1   Pending             0   8s    <none>       <none>
-fleetman-mongodb-777c56bf85-r9qzb            1/1   Terminating         0   22m   10.244.3.6   fleetman-worker2
-fleetman-position-tracker-7f4985b954-pp527   0/1   ContainerCreating   0   8s    <none>       fleetman-worker3
-fleetman-web-app-597c846bf8-7j2wp            0/1   ContainerCreating   0   8s    <none>       fleetman-worker
-```
-
-Les composants sans état sont recréés sur les nœuds restants. MongoDB, lui, reste
-`Pending`.
-
-### Pourquoi MongoDB ne repart pas ailleurs
-
-```
-$ kubectl describe pod fleetman-mongodb-777c56bf85-hhmg4 -n fleetman
-Events:
-  Type     Reason            Age     From                Message
-  Warning  FailedScheduling  3m47s   default-scheduler   0/4 nodes are available: 2 node(s) didn't match PersistentVolume's node affinity, 2 node(s) had untolerated taint(s).
-```
-
-Le PersistentVolume vient d'un provisionneur local : il est physiquement sur le
-disque de `fleetman-worker2` et porte une affinité de nœud vers lui. Les deux autres
-workers ne la satisfont pas, le control-plane et le nœud en panne portent des taints.
-Aucun nœud ne convient, le Pod attend.
-
-Les données ne sont pas perdues pour autant : elles restent sur le disque du nœud.
-
-### Conséquence sur le reste de l'application
-
-`web-app` et `api-gateway` continuent de répondre. En revanche le
-`position-tracker` dépend de MongoDB : sa sonde de readiness échoue, y compris sur
-la réplique qui tourne sur un nœud sain, et le Service se retrouve sans endpoint.
-
-```
-$ kubectl get endpoints fleetman-position-tracker -n fleetman
-NAME                        ENDPOINTS   AGE
-fleetman-position-tracker               44m
-```
-
-L'interface reste donc joignable, mais la carte ne reçoit plus de positions tant
-que la base est indisponible.
-
-### Après le retour du nœud
-
-```
-$ kubectl get nodes
-fleetman-worker2         Ready    <none>   5d9h   v1.37.0
-
-$ kubectl get pods -o wide -n fleetman
-fleetman-mongodb-777c56bf85-hhmg4            1/1   Running   0   5m35s   10.244.3.2   fleetman-worker2
-fleetman-position-tracker-7f4985b954-pp527   1/1   Running   0   5m35s   10.244.2.7   fleetman-worker3
-fleetman-position-tracker-7f4985b954-st5dc   1/1   Running   0   46m     10.244.1.6   fleetman-worker
-```
-
-Le volume redevient disponible, le Pod est planifié sur `fleetman-worker2` et
-MongoDB redémarre. Le marqueur écrit avant la panne est toujours là :
-
-```
-[
-  {
-    marqueur: 'ecrit-avant-la-panne',
-    date: ISODate('2026-12-02T20:18:37.909Z')
-  }
-]
-
-preuve.panne : 1 documents
-test.vehiclePosition : 14815 documents
-```
-
-Aucune donnée perdue, et les positions ont repris : la collection est passée de
-10 814 à 14 815 documents.
+MongoDB est le point faible de la chaîne : le seul composant qui ne peut pas
+repartir sur un autre nœud.
 
 ### Le sort de la queue
 
@@ -227,17 +127,18 @@ Aucune donnée perdue, et les positions ont repris : la collection est passée d
 d'ActiveMQ se partageraient les messages au lieu de les dupliquer. Elle n'utilise
 pas de volume persistant.
 
-Pendant ce test elle était sur `fleetman-worker` et n'a pas été touchée. Si c'était
-son nœud qui tombait, elle serait recréée ailleurs, contrairement à MongoDB, puisque
-rien ne la lie à un disque. Les positions en transit dans la file seraient perdues,
-mais ce sont des données éphémères : le `position-simulator` en émet de nouvelles en
-continu et l'historique est déjà en base.
+Pendant le test elle était sur `fleetman-worker` et n'a pas été touchée. Si
+c'était son nœud qui tombait, elle serait recréée ailleurs, contrairement à
+MongoDB, puisque rien ne la lie à un disque. Les positions en transit dans la
+file seraient perdues, mais ce sont des données éphémères : le
+`position-simulator` en émet de nouvelles en continu et l'historique est déjà en
+base.
 
 ### Justification du choix de stockage
 
 Le stockage local a été retenu parce que la StorageClass par défaut du cluster est
 un provisionneur local. C'est suffisant pour démontrer la persistance, mais c'est
-précisément ce qui lie la base à un nœud, comme le test ci-dessus le montre.
+précisément ce qui lie la base à un nœud.
 
 Deux solutions pour lever cette limite :
 
