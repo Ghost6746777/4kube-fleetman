@@ -1,0 +1,8 @@
+# Classe de Gateway gérée par le contrôleur Envoy Gateway
+# (installé par une Application Argo CD, voir argocd/apps/).
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: envoy-gateway
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller

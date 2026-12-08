@@ -1,0 +1,17 @@
+# Seul point d'entrée de l'application depuis l'extérieur du cluster.
+# Envoy Gateway crée pour elle un proxy Envoy et son Service
+# dans le namespace envoy-gateway-system.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: fleetman
+  namespace: fleetman
+spec:
+  gatewayClassName: envoy-gateway
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Same
