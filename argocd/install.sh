@@ -2,7 +2,7 @@
 # Installe Argo CD avec son chart Helm officiel, en version figée,
 # puis enregistre l'accès en lecture au dépôt Git privé.
 #
-# Les identifiants ne sont JAMAIS dans le dépôt : ils viennent de variables
+# Les identifiants ne sont jamais dans le dépôt : ils viennent de variables
 # d'environnement et sont créés directement dans le cluster.
 #
 # Usage, depuis la racine du dépôt :

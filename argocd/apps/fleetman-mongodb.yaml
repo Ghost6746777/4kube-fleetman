@@ -18,8 +18,7 @@ spec:
       releaseName: fleetman-mongodb
       valueFiles:
         - values.yaml
-      # Réglage propre à NOTRE cluster (kind sur Mac Apple Silicon = ARM64).
-      # L'image mongo est multi-architecture : seul le nodeSelector change, pas le tag.
+      # Cluster de démo en ARM64. L'image mongo existe pour les deux architectures, seul le nodeSelector change.
       valuesObject:
         nodeSelector:
           kubernetes.io/arch: arm64
@@ -31,9 +30,8 @@ spec:
       prune: true
       selfHeal: true
     syncOptions:
-      # Provisoire : quand le namespace (labels Pod Security) sera dans manifests/,
-      # passer à CreateNamespace=false.
-      - CreateNamespace=true
+      # Le namespace est créé par fleetman-manifests (vague -2), avec ses labels Pod Security.
+      - CreateNamespace=false
     retry:
       limit: 10
       backoff:

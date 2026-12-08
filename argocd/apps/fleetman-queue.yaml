@@ -17,8 +17,7 @@ spec:
       releaseName: fleetman-queue
       valueFiles:
         - values.yaml
-      # Réglages propres à NOTRE cluster (kind sur Mac Apple Silicon = ARM64).
-      # Le chart reste générique ; c'est ici, côté GitOps, qu'on adapte l'environnement.
+      # Cluster de démo en ARM64 (Mac Apple Silicon)
       valuesObject:
         image:
           tag: "1.0.1"
@@ -32,9 +31,8 @@ spec:
       prune: true
       selfHeal: true
     syncOptions:
-      # Provisoire : quand goyo aura poussé manifests/namespace.yaml (labels Pod Security),
-      # passer à CreateNamespace=false et ajouter l'Application des manifests.
-      - CreateNamespace=true
+      # Le namespace est créé par fleetman-manifests (vague -2), avec ses labels Pod Security.
+      - CreateNamespace=false
     retry:
       limit: 10
       backoff:
