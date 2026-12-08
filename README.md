@@ -1,6 +1,41 @@
-# 4KUBE
+# 4KUBE : Fleetman sur Kubernetes en GitOps
 
-Déploiement de l'application Fleetman sur Kubernetes.
+Ce dépôt déploie Fleetman, une application de suivi de flotte en temps réel, sur un cluster Kubernetes. Les composants sont packagés avec Helm, exposés par la Gateway API et déployés par Argo CD. Le dépôt est la seule source de vérité : on ne modifie jamais le cluster à la main, tout passe par un commit.
+
+Dépôt distant (privé) : https://github.com/Ghost6746777/4kube-fleetman
+
+| Membre | Partie |
+|---|---|
+| Junior | library chart et charts des composants |
+| Sadia Mangoussi | MongoDB, persistance, Secret chiffré |
+| goyo | sécurité des Pods, NetworkPolicies, Gateway API |
+| Idriss Mahamat Djaroua | cluster, Argo CD, GitOps, README et preuves |
+
+## Architecture
+
+```
+                      navigateur
+                          │
+                          ▼
+   envoy-gateway-system   Envoy Gateway (Gateway + HTTPRoute)
+                          │
+   ┌──────────────────────┼──────────────────────────── namespace fleetman ─┐
+   │                      ▼                                                 │
+   │               fleetman-web-app (nginx, 2 réplicas)                     │
+   │                      │  /api/                                          │
+   │                      ▼                                                 │
+   │               fleetman-api-gateway (2 réplicas)                        │
+   │                      │                                                 │
+   │                      ▼                                                 │
+   │  position-simulator ──► queue (ActiveMQ) ──► position-tracker ──► mongodb │
+   │     (1 réplica)          (1 réplica)          (2 réplicas)      (1, PVC) │
+   └─────────────────────────────────────────────────────────────────────────┘
+
+   argocd        Argo CD : lit ce dépôt et déploie tout le reste
+   kube-system   contrôleur Sealed Secrets : déchiffre le Secret de MongoDB
+```
+
+Le simulateur envoie en continu des positions fictives à la queue. Le tracker les lit, les enregistre dans MongoDB et les expose en REST. L'API Gateway interroge le tracker, et la web-app relaie les appels `/api/` vers elle. Seule la Gateway est joignable depuis l'extérieur du cluster : tous les Services du namespace sont en ClusterIP.
 
 ## Organisation du dépôt
 
@@ -8,9 +43,101 @@ Déploiement de l'application Fleetman sur Kubernetes.
 charts/       charts Helm : fleetman-lib (library chart) et un chart par composant
 manifests/    ressources du namespace : namespace, NetworkPolicies, Gateway, Secret chiffré
 argocd/       installation d'Argo CD et Applications Argo CD
-cluster/      configuration du cluster local
+cluster/      configuration du cluster kind et certificat public de Sealed Secrets
 docs/         preuves de fonctionnement
 ```
+
+## Prérequis
+
+| Outil | Version utilisée | Rôle |
+|---|---|---|
+| Docker Desktop | 8 Go de RAM alloués au minimum | fait tourner les nœuds kind |
+| kind | v0.33 | cluster local |
+| kubectl | v1.34 | pilotage du cluster |
+| helm | v4.3 | installation d'Argo CD, vérification des charts |
+| kubeseal | v0.41 | chiffrement du Secret de MongoDB |
+| git | | dépôt |
+
+Le cluster de démonstration tourne sur un Mac Apple Silicon, donc en ARM64. MongoDB 8 a besoin d'un processeur x86-64 avec AVX ou d'un ARMv8.2-A : un Raspberry Pi 4 ne convient pas.
+
+Il faut aussi deux choses qui ne sont pas dans le dépôt, volontairement :
+
+- la clé privée de Sealed Secrets (`sealing.key` et `sealing.crt`), que l'équipe garde hors de Git ;
+- un jeton GitHub en lecture seule sur ce dépôt (fine-grained token, droit `Contents: Read-only`), pour qu'Argo CD puisse le lire.
+
+## Installation : du cluster vide à l'application déployée
+
+### 1. Créer le cluster
+
+```bash
+kind create cluster --config cluster/kind-config.yaml
+kubectl get nodes -o wide
+```
+
+On obtient un control-plane et trois workers. kind installe son CNI, kindnet, qui applique les NetworkPolicies, et une StorageClass par défaut, `standard` (local-path). Si Docker Desktop a aussi son propre Kubernetes activé, vérifier que `kubectl config current-context` affiche bien `kind-fleetman`.
+
+### 2. Importer la clé Sealed Secrets
+
+À faire avant d'installer Argo CD. Le contrôleur Sealed Secrets reprend au démarrage toute clé qui porte ce label, et c'est avec elle que le Secret de MongoDB a été chiffré.
+
+```bash
+kubectl -n kube-system create secret tls fleetman-sealing-key \
+  --cert=sealing.crt --key=sealing.key --dry-run=client -o yaml \
+  | kubectl label --local -f - sealedsecrets.bitnami.com/sealed-secrets-key=active -o yaml \
+  | kubectl apply -f -
+```
+
+### 3. Installer Argo CD
+
+```bash
+export GIT_USERNAME=<utilisateur GitHub>
+read -s "GIT_TOKEN?Jeton GitHub : "; export GIT_TOKEN
+argocd/install.sh
+```
+
+Le script installe le chart Helm officiel d'Argo CD en version figée (10.8.4, Argo CD v3.5) avec `argocd/values.yaml`, puis crée dans le cluster le Secret qui donne à Argo CD l'accès au dépôt. Le jeton ne passe jamais par un fichier du dépôt. À la fin, le script affiche le mot de passe initial de l'utilisateur `admin`.
+
+### 4. Tout déployer
+
+```bash
+kubectl apply -f argocd/root-app.yaml
+```
+
+C'est la seule commande `kubectl apply` à lancer. L'Application racine lit le dossier `argocd/apps/` et crée les autres Applications, qui déploient tout le reste. Compter cinq à dix minutes la première fois, le temps de télécharger les images.
+
+```bash
+kubectl -n argocd get applications        # tout doit finir Synced et Healthy
+kubectl -n fleetman get pods -o wide
+```
+
+### 5. Accéder à l'interface
+
+```bash
+kubectl -n argocd port-forward svc/argocd-server 8443:80      # Argo CD : http://localhost:8443
+```
+
+Pour l'application, voir la section Gateway API plus bas.
+
+## GitOps avec Argo CD
+
+Tout ce qui tourne sur le cluster est décrit par une Application dans `argocd/apps/`, y compris Argo CD lui-même. On utilise le motif app of apps : l'Application `root` déploie les autres.
+
+| Application | Vague | Source |
+|---|---|---|
+| argocd | -4 | chart officiel `argo-cd` 10.8.4 + `argocd/values.yaml` |
+| sealed-secrets | -3 | chart `sealed-secrets` 2.22.0, dépôt `https://bitnami.github.io/sealed-secrets` |
+| envoy-gateway | -3 | chart OCI `envoyproxy/gateway-helm` v1.8.0, avec les CRDs de la Gateway API |
+| fleetman-manifests | -2 | dossier `manifests/` |
+| fleetman-mongodb, fleetman-queue | 0 | `charts/fleetman-mongodb`, `charts/fleetman-queue` |
+| fleetman-position-tracker, fleetman-position-simulator | 1 | `charts/...` |
+| fleetman-api-gateway | 2 | `charts/fleetman-api-gateway` |
+| fleetman-web-app | 3 | `charts/fleetman-web-app` |
+
+Les vagues (`argocd.argoproj.io/sync-wave`) fixent l'ordre. Le contrôleur Sealed Secrets et les CRDs de la Gateway API arrivent d'abord, puis le namespace et le Secret, puis MongoDB et la queue, puis ce qui en dépend. Argo CD attend qu'une vague soit saine avant de passer à la suivante, grâce au contrôle de santé des Applications déclaré dans `argocd/values.yaml`.
+
+Toutes les Applications sont en synchronisation automatique avec `prune` (une ressource retirée du dépôt est supprimée du cluster) et `selfHeal` (une modification faite à la main est annulée).
+
+Les charts restent génériques et visent x86-64. C'est dans les Applications, avec `helm.valuesObject`, qu'on adapte le déploiement à notre cluster ARM64 : tag `1.0.1` (`1.0.0` pour la web-app) et `nodeSelector: kubernetes.io/arch: arm64`. Pour un cluster x86-64, il suffit de retirer ces lignes.
 
 ## Charts Helm
 
@@ -153,7 +280,78 @@ perdus si son Pod est recréé, par exemple quand son nœud tombe. Pour Fleetman
 n'est pas gênant : le simulateur renvoie les positions en continu, et la carte se
 remet à jour dès que la nouvelle queue a démarré.
 
+## Isolation réseau
+
+À compléter par goyo : NetworkPolicies du namespace `fleetman` (tout interdit par défaut, puis les flux autorisés entre composants, depuis la Gateway vers la web-app, et vers le DNS du cluster).
+
+## Exposition par la Gateway API
+
+L'implémentation choisie est Envoy Gateway. Elle est installée par l'Application `envoy-gateway` (chart officiel v1.8.0), qui pose aussi les CRDs de la Gateway API : GatewayClass, Gateway, HTTPRoute.
+
+À compléter par goyo : GatewayClass, Gateway et HTTPRoute vers `fleetman-web-app` (port 80), et la commande pour joindre l'application depuis le navigateur.
+
+## Secrets
+
+Le Secret de MongoDB (`fleetman-mongodb`, clés `MONGO_INITDB_ROOT_USERNAME` et `MONGO_INITDB_ROOT_PASSWORD`) est dans le dépôt, mais chiffré avec Sealed Secrets : `manifests/fleetman-mongodb-sealedsecret.yaml`. Seul le contrôleur du cluster, qui détient la clé privée, peut le déchiffrer.
+
+Toute l'équipe chiffre avec la même clé. Son certificat public est versionné dans `cluster/sealed-secrets-public.crt` : il sert seulement à chiffrer, on peut donc le publier sans risque. La clé privée reste hors du dépôt et s'importe dans chaque nouveau cluster (étape 2 de l'installation). Sans ça, un SealedSecret chiffré sur le cluster d'un membre ne serait pas lisible sur celui d'un autre, ce qui nous est arrivé au début.
+
+Pour changer les identifiants :
+
+```bash
+kubectl create secret generic fleetman-mongodb -n fleetman \
+  --from-literal=MONGO_INITDB_ROOT_USERNAME=<utilisateur> \
+  --from-literal=MONGO_INITDB_ROOT_PASSWORD=<mot de passe> \
+  --dry-run=client -o yaml \
+  | kubeseal --cert cluster/sealed-secrets-public.crt --format yaml \
+  > manifests/fleetman-mongodb-sealedsecret.yaml
+```
+
+Le jeton GitHub d'Argo CD n'est pas non plus dans le dépôt : `argocd/install.sh` le lit dans une variable d'environnement et crée le Secret directement dans le cluster.
+
+## Modifier l'application
+
+On ne touche pas au cluster : on modifie le dépôt, on fait un commit et Argo CD applique le changement. Par exemple, pour changer la version d'une image ou le nombre de réplicas :
+
+```bash
+git switch -c fix/api-gateway-replicas
+# modifier charts/fleetman-api-gateway/values.yaml (image.tag, replicaCount...)
+git commit -am "fix(api-gateway): ..."
+git push -u origin fix/api-gateway-replicas
+```
+
+Une fois la Pull Request fusionnée dans `main`, Argo CD voit le nouveau commit en moins d'une minute et redéploie. Les Deployments à plusieurs réplicas se mettent à jour progressivement, sans coupure.
+
+C'est arrivé pour de vrai pendant le projet : les charts visaient au départ une image `supinf04kube` (avec un zéro), qui n'existe pas. Le commit `b3e68f7` a corrigé le nom, et Argo CD a remplacé le Pod de la queue en `ImagePullBackOff` par un Pod qui tourne, sans aucune commande sur le cluster. Le détail est dans les preuves GitOps.
+
+Le tag des images ARM64 se change dans `argocd/apps/<composant>.yaml`, pas dans le chart (voir la section GitOps).
+
+## Résistance à la perte d'un nœud worker
+
+Sur trois workers, la perte de l'un d'eux n'a pas le même effet selon le composant.
+
+La web-app, l'API Gateway et le tracker tournent en deux réplicas répartis sur des nœuds différents. Si un nœud tombe, l'autre réplica continue de servir, et Kubernetes recrée le Pod perdu sur un nœud restant. Il attend pour cela cinq minutes, son délai par défaut avant de déclarer perdus les Pods d'un nœud injoignable. Si on draine le nœud pour une maintenance, le déplacement est immédiat.
+
+La queue et le simulateur n'ont qu'un réplica, pour les raisons données dans les choix techniques. Ils sont recréés sur un autre nœud. Les messages en attente dans la queue sont perdus, mais le simulateur en renvoie en continu.
+
+MongoDB est le point faible. Son volume `local-path` est un dossier sur le disque d'un seul nœud. Si ce nœud tombe, les données ne sont pas perdues, mais le Pod ne peut pas redémarrer ailleurs : le planificateur refuse (`didn't match PersistentVolume's node affinity`) et il reste en `Pending`. Les trackers ne sont alors plus prêts, puisque leur sonde interroge MongoDB, et la carte ne se met plus à jour. Tout revient quand le nœud revient.
+
+On l'a testé le 2 décembre en coupant `fleetman-worker2`, qui hébergeait MongoDB, un tracker et une web-app. La web-app et le tracker ont été recréés sur les autres nœuds au bout de six minutes. MongoDB est resté en attente jusqu'au retour du nœud. Un document écrit avant la panne était toujours là après, et la base est passée de 10 814 à 14 815 positions une fois l'application relancée. Les sorties complètes, minute par minute, sont dans [docs/preuves-panne.md](docs/preuves-panne.md).
+
+Le choix du stockage local vient du cluster : kind ne propose que `local-path`. Pour que MongoDB survive aussi à la perte de son nœud, il faudrait soit un stockage répliqué (Longhorn, Ceph, disque cloud), soit un replica set MongoDB de trois membres dans un StatefulSet, chacun avec son volume.
+
+## Problèmes rencontrés
+
+Quelques pièges qui nous ont coûté du temps, utiles si vous refaites l'installation :
+
+- Le dépôt Helm de Sealed Secrets a déménagé. `https://bitnami-labs.github.io/sealed-secrets`, encore cité par beaucoup de tutoriels, renvoie une erreur 404. Le bon dépôt est `https://bitnami.github.io/sealed-secrets`.
+- Tant que le Secret de MongoDB n'existe pas, le tracker reste en `CreateContainerConfigError`, et l'Application `root` attend indéfiniment qu'il soit sain. Après avoir corrigé la cause dans le dépôt, il a fallu interrompre la synchronisation en cours de `root` dans l'interface d'Argo CD (Terminate), puis la relancer.
+- Au redémarrage du cluster, nginx peut démarrer avant que le DNS soit prêt (`host not found in upstream`). La web-app redémarre alors quelques fois avant de tourner normalement.
+- Docker Desktop peut activer son propre Kubernetes et changer le contexte de `kubectl`. Toujours vérifier `kubectl config current-context`.
+
 ## Preuves de fonctionnement
 
+- [GitOps : un commit déploie un changement, une modification manuelle est corrigée](docs/preuves-gitops.md)
+- [Perte d'un nœud worker : test du 2 décembre, minute par minute](docs/preuves-panne.md)
 - [MongoDB : persistance des données, Secret chiffré, comportement en cas de panne](docs/preuves-mongodb.md)
 - [Sécurité des Pods : profil restricted, utilisateur non-root, système de fichiers en lecture seule](docs/preuves-securite.md)

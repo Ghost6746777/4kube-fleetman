@@ -1,0 +1,13 @@
+# Cluster local du projet : 1 control-plane et 3 workers.
+# Trois workers pour pouvoir en arrêter un et garder deux nœuds pour les réplicas.
+# kind installe son CNI (kindnet), qui applique les NetworkPolicies,
+# et une StorageClass par défaut (local-path).
+#   kind create cluster --config cluster/kind-config.yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: fleetman
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker
+  - role: worker
