@@ -282,13 +282,38 @@ remet à jour dès que la nouvelle queue a démarré.
 
 ## Isolation réseau
 
-À compléter par goyo : NetworkPolicies du namespace `fleetman` (tout interdit par défaut, puis les flux autorisés entre composants, depuis la Gateway vers la web-app, et vers le DNS du cluster).
+Le namespace `fleetman` est isolé par des NetworkPolicies, dans `manifests/networkpolicies/`. `default-deny` interdit tout le trafic entrant et sortant de tous les Pods. Les autres fichiers rouvrent uniquement les flux nécessaires : `allow-dns`, puis un fichier par composant qui décrit à la fois ce qu'il reçoit et ce qu'il émet.
+
+| De | Vers | Port |
+|---|---|---|
+| tous les Pods | CoreDNS (`kube-system`) | 53, UDP et TCP |
+| position-simulator | queue | 61616 |
+| position-tracker | queue | 61616 |
+| position-tracker | mongodb | 27017 |
+| api-gateway | position-tracker | 8080 |
+| web-app | api-gateway | 8080 |
+| proxy Envoy (`envoy-gateway-system`) | web-app | 8080 |
+
+Comme les deux sens sont interdits, chaque flux est autorisé deux fois : en sortie dans la politique de l'émetteur, en entrée dans celle du destinataire. Les ports sont ceux des conteneurs et non des Services : la Gateway arrive donc sur le port 8080 de nginx, pas sur le port 80 du Service. Côté Gateway, seuls les proxys Envoy sont acceptés (label `app.kubernetes.io/name: envoy`), pas le contrôleur Envoy Gateway qui tourne dans le même namespace. Les sondes ne sont pas bloquées : le trafic du kubelet vers les Pods de son propre nœud est toujours autorisé.
+
+Ces règles sont appliquées par kindnet, le CNI de kind. Le test (un flux autorisé, un vers MongoDB et un vers internet, bloqués) est dans les preuves de sécurité.
 
 ## Exposition par la Gateway API
 
 L'implémentation choisie est Envoy Gateway. Elle est installée par l'Application `envoy-gateway` (chart officiel v1.8.0), qui pose aussi les CRDs de la Gateway API : GatewayClass, Gateway, HTTPRoute.
 
-À compléter par goyo : GatewayClass, Gateway et HTTPRoute vers `fleetman-web-app` (port 80), et la commande pour joindre l'application depuis le navigateur.
+Les trois ressources sont dans `manifests/gateway/` :
+
+- `gatewayclass.yaml` : la classe `envoy-gateway`, rattachée au contrôleur `gateway.envoyproxy.io/gatewayclass-controller`. Le chart d'Envoy Gateway ne la crée pas, elle fait donc partie du dépôt.
+- `gateway.yaml` : la Gateway `fleetman`, dans le namespace `fleetman`, avec un listener HTTP sur le port 80. Elle n'accepte que les routes de son propre namespace.
+- `httproute.yaml` : tout le trafic vers le Service `fleetman-web-app`, port 80. nginx relaie ensuite `/api/` vers l'API Gateway à l'intérieur du cluster.
+
+Pour cette Gateway, Envoy Gateway crée un proxy Envoy et son Service dans `envoy-gateway-system`. C'est le seul point d'entrée de l'application : tous les Services de `fleetman` sont en ClusterIP, et la NetworkPolicy de la web-app n'accepte que ce proxy. kind n'ayant pas de fournisseur de LoadBalancer, on joint la Gateway par un port-forward sur ce Service :
+
+```bash
+SVC=$(kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=fleetman -o jsonpath='{.items[0].metadata.name}')
+kubectl -n envoy-gateway-system port-forward svc/$SVC 8888:80      # application : http://localhost:8888
+```
 
 ## Secrets
 
@@ -354,4 +379,4 @@ Quelques pièges qui nous ont coûté du temps, utiles si vous refaites l'instal
 - [GitOps : un commit déploie un changement, une modification manuelle est corrigée](docs/preuves-gitops.md)
 - [Perte d'un nœud worker : test du 2 décembre, minute par minute](docs/preuves-panne.md)
 - [MongoDB : persistance des données, Secret chiffré, comportement en cas de panne](docs/preuves-mongodb.md)
-- [Sécurité des Pods : profil restricted, utilisateur non-root, système de fichiers en lecture seule](docs/preuves-securite.md)
+- [Sécurité : profil restricted, utilisateur non-root, système de fichiers en lecture seule, isolation réseau](docs/preuves-securite.md)
