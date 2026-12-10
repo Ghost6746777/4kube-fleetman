@@ -8,6 +8,13 @@ metadata:
   namespace: fleetman
 spec:
   gatewayClassName: envoy-gateway
+  # Service du proxy en ClusterIP (voir envoyproxy.yaml) : kind n'a pas de
+  # LoadBalancer et la Gateway resterait sinon en Programmed=False.
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: fleetman-proxy
   listeners:
     - name: http
       protocol: HTTP
