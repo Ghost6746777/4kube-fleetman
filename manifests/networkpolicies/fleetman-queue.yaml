@@ -1,5 +1,4 @@
-# La queue reçoit les positions du simulator et les livre au tracker.
-# Elle n'initie aucune connexion.
+# La queue n'ouvre aucune connexion : pas de règle de sortie.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

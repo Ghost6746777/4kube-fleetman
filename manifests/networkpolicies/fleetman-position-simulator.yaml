@@ -1,4 +1,4 @@
-# Le simulator envoie les positions à la queue et ne reçoit rien.
+# Le simulator ne reçoit aucune connexion : pas de règle d'entrée.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -1,4 +1,3 @@
-# L'api-gateway relaie les appels de la web-app vers le tracker.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

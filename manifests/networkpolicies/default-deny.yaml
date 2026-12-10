@@ -1,5 +1,4 @@
-# Tout le trafic entrant et sortant du namespace est interdit par défaut.
-# Les autres fichiers de ce dossier autorisent uniquement les flux nécessaires.
+# Les autres fichiers de ce dossier rouvrent uniquement les flux nécessaires.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
