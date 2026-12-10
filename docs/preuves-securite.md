@@ -94,6 +94,5 @@ wget: download timed out
 command terminated with exit code 1
 ```
 
-La web-app joint l'API Gateway, qui fait partie de ses flux. MongoDB et internet
-ne répondent pas : les noms se résolvent (le DNS est autorisé), mais les
-connexions n'aboutissent pas.
+L'API Gateway répond. MongoDB et internet non : le nom se résout (DNS autorisé),
+mais la connexion n'aboutit pas.
