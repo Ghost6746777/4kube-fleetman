@@ -43,7 +43,6 @@ startupProbe: {}
 livenessProbe: {}
 readinessProbe: {}
 
-# Non-root et système de fichiers en lecture seule (profil restricted).
 # /tmp reste inscriptible pour la JVM (java.io.tmpdir).
 podSecurityContext:
   runAsNonRoot: true
