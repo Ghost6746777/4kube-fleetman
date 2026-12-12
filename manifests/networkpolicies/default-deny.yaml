@@ -1,0 +1,11 @@
+# Les autres fichiers de ce dossier rouvrent uniquement les flux nécessaires.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: fleetman
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

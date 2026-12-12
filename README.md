@@ -213,11 +213,11 @@ Le Deployment de web-app porte l'annotation `checksum/config`, une empreinte du 
 
 ### Choix techniques
 
-- **Tracker, api-gateway, web-app : 2 réplicas répartis sur les nœuds.** Ils sont sans état (le tracker stocke tout dans MongoDB). Des `topologySpreadConstraints` (`topologyKey: kubernetes.io/hostname`, `maxSkew: 1`) placent leurs réplicas sur des nœuds différents : si un worker tombe, l'autre réplica continue de servir. La contrainte est en `ScheduleAnyway` et non `DoNotSchedule`, pour que le Pod perdu puisse être recréé sur le nœud restant au lieu de rester en attente.
-- **Simulator : 1 réplica.** Deux simulateurs émettraient chacun les positions des mêmes véhicules, ce qui produirait des trajets en double et incohérents. S'il est perdu, il est recréé sur un autre nœud et reprend l'émission.
-- **Simulator sans sonde.** Il n'expose aucun port et aucun endpoint : il ne fait qu'envoyer des messages à la queue. Si le processus Java s'arrête, le conteneur s'arrête et Kubernetes le redémarre, ce qui est le rôle d'une `livenessProbe`. Une sonde `exec` ne vérifierait rien de plus.
-- **Queue : 1 réplica.** ActiveMQ Classic est un broker unique, sans stockage partagé entre instances. Plusieurs réplicas seraient des brokers indépendants, entre lesquels les messages seraient répartis au hasard.
-- **web-app sur le port 8080.** Un processus non-root ne peut pas toujours ouvrir un port inférieur à 1024. nginx écrit aussi son PID et ses fichiers temporaires dans `/tmp`, ce qui permet un système de fichiers racine en lecture seule. Le Service conserve le port 80.
+- Tracker, api-gateway, web-app : 2 réplicas répartis sur les nœuds. Ils sont sans état (le tracker stocke tout dans MongoDB). Des `topologySpreadConstraints` (`topologyKey: kubernetes.io/hostname`, `maxSkew: 1`) placent leurs réplicas sur des nœuds différents : si un worker tombe, l'autre réplica continue de servir. La contrainte est en `ScheduleAnyway` et non `DoNotSchedule`, pour que le Pod perdu puisse être recréé sur le nœud restant au lieu de rester en attente.
+- Simulator : 1 réplica. Deux simulateurs émettraient chacun les positions des mêmes véhicules, ce qui produirait des trajets en double et incohérents. S'il est perdu, il est recréé sur un autre nœud et reprend l'émission.
+- Simulator sans sonde. Il n'expose aucun port et aucun endpoint : il ne fait qu'envoyer des messages à la queue. Si le processus Java s'arrête, le conteneur s'arrête et Kubernetes le redémarre, ce qui est le rôle d'une `livenessProbe`. Une sonde `exec` ne vérifierait rien de plus.
+- Queue : 1 réplica. ActiveMQ Classic est un broker unique, sans stockage partagé entre instances. Plusieurs réplicas seraient des brokers indépendants, entre lesquels les messages seraient répartis au hasard.
+- web-app sur le port 8080. Un processus non-root ne peut pas toujours ouvrir un port inférieur à 1024. nginx écrit aussi son PID et ses fichiers temporaires dans `/tmp`, ce qui permet un système de fichiers racine en lecture seule. Le Service conserve le port 80.
 
 ### Vérifier et modifier les charts
 
@@ -233,12 +233,7 @@ Après une modification de `fleetman-lib`, il faut incrémenter sa `version` dan
 
 ## Sécurité des Pods
 
-Le namespace `fleetman` applique le profil `restricted` des Pod Security Standards
-en mode `enforce` (`manifests/namespace.yaml`) : un Pod qui ne le respecte pas est
-refusé. Les modes `warn` et `audit` sont aussi activés.
-
-Tous les charts renseignent `podSecurityContext` et `securityContext` sur ce modèle
-(seul l'utilisateur change d'un composant à l'autre) :
+Le namespace `fleetman` applique le profil `restricted` des Pod Security Standards en mode `enforce`, avec `warn` et `audit` (`manifests/namespace.yaml`). Tous les charts renseignent `podSecurityContext` et `securityContext` sur ce modèle, seul l'utilisateur change :
 
 ```yaml
 podSecurityContext:
@@ -254,41 +249,53 @@ securityContext:
     drop: ["ALL"]
 ```
 
-Les images de l'application ont été construites pour tourner en root. Pour trouver
-les dossiers qui doivent rester inscriptibles, chaque image a été lancée avec Docker
-dans les mêmes conditions (`--read-only --user 1000:1000 --cap-drop ALL
---security-opt no-new-privileges`), en ajoutant un `--tmpfs` à chaque erreur
-`Read-only file system` ou `Permission denied`. Les dossiers trouvés sont montés en
-`emptyDir` :
+Les images ont été construites pour tourner en root. On a lancé chacune avec Docker dans les mêmes conditions (`--read-only --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges`) pour trouver les dossiers où elle doit écrire, montés ensuite en `emptyDir` :
 
 | Composant | Utilisateur | Dossiers inscriptibles | Raison |
 |---|---|---|---|
-| queue | 1000 | `/apache-activemq-5.17.3/data`, `/apache-activemq-5.17.3/tmp` | PID, logs et base KahaDB ; `java.io.tmpdir` |
+| queue | 1000 | `/apache-activemq-5.17.3/data`, `/apache-activemq-5.17.3/tmp` | PID, logs, base KahaDB, `java.io.tmpdir` |
 | position-simulator | 1000 | `/tmp` | dossier temporaire de la JVM |
 | position-tracker, api-gateway | 1000 | `/tmp` | dossier de travail de Tomcat |
 | web-app | 100 (nginx), groupe 101 | `/tmp` | PID et fichiers temporaires de nginx |
-| mongodb | 999 (mongodb) | `/tmp`, en plus du volume persistant `/data/db` | socket de mongod |
+| mongodb | 999 (mongodb) | `/tmp`, en plus du volume `/data/db` | socket de mongod |
 
-Pour web-app et MongoDB, c'est l'utilisateur prévu par l'image qui est repris
-(`docker run --entrypoint id <image> nginx`) : il possède déjà les fichiers dont le
-processus a besoin, en particulier les données existantes de `/data/db`. Les images
-ARM64 (`1.0.1`, `1.0.0` pour web-app) ont été vérifiées de la même façon : même
-utilisateur nginx, même dossier ActiveMQ.
-
-Le dossier `data/` de la queue étant un `emptyDir`, les messages en attente sont
-perdus si son Pod est recréé, par exemple quand son nœud tombe. Pour Fleetman ce
-n'est pas gênant : le simulateur renvoie les positions en continu, et la carte se
-remet à jour dès que la nouvelle queue a démarré.
+Pour web-app et MongoDB, on garde l'utilisateur prévu par l'image, propriétaire des fichiers existants (dont les données de `/data/db`). Les images ARM64 ont le même utilisateur nginx et le même dossier ActiveMQ.
 
 ## Isolation réseau
 
-À compléter par goyo : NetworkPolicies du namespace `fleetman` (tout interdit par défaut, puis les flux autorisés entre composants, depuis la Gateway vers la web-app, et vers le DNS du cluster).
+Dans `manifests/networkpolicies/`, `default-deny` interdit tout le trafic entrant et sortant du namespace. Les autres fichiers rouvrent uniquement les flux nécessaires : `allow-dns`, puis un fichier par composant.
+
+| De | Vers | Port |
+|---|---|---|
+| tous les Pods | CoreDNS (`kube-system`) | 53, UDP et TCP |
+| position-simulator | queue | 61616 |
+| position-tracker | queue | 61616 |
+| position-tracker | mongodb | 27017 |
+| api-gateway | position-tracker | 8080 |
+| web-app | api-gateway | 8080 |
+| proxy Envoy (`envoy-gateway-system`) | web-app | 8080 |
+
+Chaque flux est autorisé en sortie chez l'émetteur et en entrée chez le destinataire. Les ports sont ceux des conteneurs : la Gateway arrive sur le 8080 de nginx, pas sur le port 80 du Service. Seul le proxy Envoy de la Gateway `fleetman` peut joindre la web-app (labels `app.kubernetes.io/component: proxy` et `gateway.envoyproxy.io/owning-gateway-name: fleetman`), pas le contrôleur Envoy Gateway. Les sondes ne sont pas bloquées par `default-deny` : le trafic du kubelet vers les Pods de son propre nœud est toujours autorisé.
+
+Ces règles sont appliquées par kindnet, le CNI de kind. Les tests (flux autorisés, flux vers MongoDB et internet bloqués, accès à la web-app par la Gateway seulement) sont dans les [preuves de sécurité](docs/preuves-securite.md).
 
 ## Exposition par la Gateway API
 
 L'implémentation choisie est Envoy Gateway. Elle est installée par l'Application `envoy-gateway` (chart officiel v1.8.0), qui pose aussi les CRDs de la Gateway API : GatewayClass, Gateway, HTTPRoute.
 
-À compléter par goyo : GatewayClass, Gateway et HTTPRoute vers `fleetman-web-app` (port 80), et la commande pour joindre l'application depuis le navigateur.
+Dans `manifests/gateway/` :
+
+- `gatewayclass.yaml` : la classe `envoy-gateway`, rattachée au contrôleur d'Envoy Gateway. Le chart ne la crée pas.
+- `gateway.yaml` : la Gateway `fleetman`, listener HTTP sur le port 80, qui n'accepte que les routes de son namespace.
+- `httproute.yaml` : tout le trafic vers le Service `fleetman-web-app`, port 80. nginx relaie ensuite `/api/` vers l'API Gateway.
+- `envoyproxy.yaml` : passe le Service du proxy en ClusterIP. La Gateway y fait référence dans `infrastructure.parametersRef`.
+
+Envoy Gateway crée pour cette Gateway un proxy et son Service dans `envoy-gateway-system`. C'est le seul point d'entrée : les Services de `fleetman` sont tous en ClusterIP. On y accède par un port-forward :
+
+```bash
+SVC=$(kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=fleetman -o jsonpath='{.items[0].metadata.name}')
+kubectl -n envoy-gateway-system port-forward svc/$SVC 8888:80      # application : http://localhost:8888
+```
 
 ## Secrets
 
@@ -348,10 +355,14 @@ Quelques pièges qui nous ont coûté du temps, utiles si vous refaites l'instal
 - Tant que le Secret de MongoDB n'existe pas, le tracker reste en `CreateContainerConfigError`, et l'Application `root` attend indéfiniment qu'il soit sain. Après avoir corrigé la cause dans le dépôt, il a fallu interrompre la synchronisation en cours de `root` dans l'interface d'Argo CD (Terminate), puis la relancer.
 - Au redémarrage du cluster, nginx peut démarrer avant que le DNS soit prêt (`host not found in upstream`). La web-app redémarre alors quelques fois avant de tourner normalement.
 - Docker Desktop peut activer son propre Kubernetes et changer le contexte de `kubectl`. Toujours vérifier `kubectl config current-context`.
+- Pour tester une image en non-root avec Docker, `--tmpfs /chemin` ne suffit pas : le dossier créé appartient à root et l'utilisateur 1000 obtient `Permission denied`. Il faut `--tmpfs /chemin:mode=1777`, ce qui correspond aux droits d'un `emptyDir`.
+- Le Service du proxy Envoy est par défaut de type LoadBalancer. kind n'en fournit pas : l'adresse restait en `<pending>`, la Gateway en `Programmed=False` (`AddressNotAssigned`), et Argo CD bloquait `fleetman-manifests` en Progressing, donc toutes les vagues suivantes. Corrigé en passant ce Service en ClusterIP avec une ressource EnvoyProxy.
+- La première version de la NetworkPolicy de la web-app laissait entrer tout Pod de `envoy-gateway-system` labellisé `app.kubernetes.io/name: envoy`. Ce label est commun à tous les proxys créés par Envoy Gateway, quelle que soit leur Gateway, et n'importe quel Pod du namespace peut le porter. La règle vise maintenant `app.kubernetes.io/component: proxy` et `gateway.envoyproxy.io/owning-gateway-name: fleetman`. Les labels réels se lisent avec `kubectl get pods -n envoy-gateway-system --show-labels`.
+- L'utilisateur nginx des images web-app n'est pas 101 comme dans l'image nginx officielle, mais 100 (groupe 101). On l'a vu avec `docker run --rm --entrypoint id supinfo4kube/web-app:1.1.0 nginx`, après avoir d'abord mis 101 par erreur.
 
 ## Preuves de fonctionnement
 
 - [GitOps : un commit déploie un changement, une modification manuelle est corrigée](docs/preuves-gitops.md)
 - [Perte d'un nœud worker : test du 2 décembre, minute par minute](docs/preuves-panne.md)
 - [MongoDB : persistance des données, Secret chiffré, comportement en cas de panne](docs/preuves-mongodb.md)
-- [Sécurité des Pods : profil restricted, utilisateur non-root, système de fichiers en lecture seule](docs/preuves-securite.md)
+- [Sécurité : profil restricted, utilisateur non-root, système de fichiers en lecture seule, isolation réseau, carte servie par la Gateway](docs/preuves-securite.md)

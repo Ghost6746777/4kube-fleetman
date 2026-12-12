@@ -50,7 +50,6 @@ readinessProbe:
     port: openwire
   periodSeconds: 5
 
-# Utilisateur non-root et système de fichiers en lecture seule (profil restricted).
 # ActiveMQ doit pouvoir écrire dans data/ (PID, logs, base KahaDB) et dans tmp/
 # (java.io.tmpdir) : ces deux dossiers sont des emptyDir.
 podSecurityContext:

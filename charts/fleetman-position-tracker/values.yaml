@@ -76,7 +76,6 @@ readinessProbe:
   periodSeconds: 10
   timeoutSeconds: 5
 
-# Non-root et système de fichiers en lecture seule (profil restricted).
 # Tomcat crée son dossier de travail dans /tmp au démarrage : emptyDir.
 podSecurityContext:
   runAsNonRoot: true
