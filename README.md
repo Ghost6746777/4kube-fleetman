@@ -204,8 +204,10 @@ Le Deployment de web-app porte l'annotation `checksum/config`, une empreinte du 
 ### Vérifier et modifier les charts
 
 ```bash
-helm dependency update charts/fleetman-queue     # récupère fleetman-lib
-helm lint charts/fleetman-*                      # vérification
+for c in charts/fleetman-*; do
+  [ "$c" = charts/fleetman-lib ] && continue
+  helm dependency update "$c" && helm lint "$c"   # récupère fleetman-lib, puis vérifie
+done
 helm template test charts/fleetman-web-app --namespace fleetman   # rendu YAML
 ```
 
@@ -325,7 +327,7 @@ La queue et le simulateur n'ont qu'un réplica, pour les raisons données dans l
 
 MongoDB est le point faible. Son volume `local-path` est un dossier sur le disque d'un seul nœud. Si ce nœud tombe, les données ne sont pas perdues, mais le Pod ne peut pas redémarrer ailleurs : le planificateur refuse (`didn't match PersistentVolume's node affinity`) et il reste en `Pending`. Les trackers ne sont alors plus prêts, puisque leur sonde interroge MongoDB, et la carte ne se met plus à jour. Tout revient quand le nœud revient.
 
-On l'a testé le 2 décembre en coupant `fleetman-worker2`, qui hébergeait MongoDB, un tracker et une web-app. La web-app et le tracker ont été recréés sur les autres nœuds au bout de six minutes. MongoDB est resté en attente jusqu'au retour du nœud. Un document écrit avant la panne était toujours là après, et la base est passée de 10 814 à 14 815 positions une fois l'application relancée. Les sorties complètes, minute par minute, sont dans [docs/preuves-panne.md](docs/preuves-panne.md).
+On l'a testé le 2 décembre en coupant `fleetman-worker2`, qui hébergeait MongoDB, un tracker et une web-app. La web-app et le tracker ont été recréés sur les autres nœuds au bout de six minutes. MongoDB est resté en attente jusqu'au retour du nœud. Un document écrit avant la panne était toujours là après, et la base est passée de 10 814 à 14 815 positions une fois l'application relancée. Les sorties complètes, minute par minute, sont dans [docs/preuves-panne.md](docs/preuves-panne.md). Un second test, le 12 décembre, coupe un worker qui n'héberge pas MongoDB : l'application a répondu pendant toute la panne grâce aux réplicas restants (même fichier).
 
 Le choix du stockage local vient du cluster : kind ne propose que `local-path`. Pour que MongoDB survive aussi à la perte de son nœud, il faudrait soit un stockage répliqué (Longhorn, Ceph, disque cloud), soit un replica set MongoDB de trois membres dans un StatefulSet, chacun avec son volume.
 
@@ -345,6 +347,7 @@ Quelques pièges qui nous ont coûté du temps, utiles si vous refaites l'instal
 ## Preuves de fonctionnement
 
 - [GitOps : un commit déploie un changement, une modification manuelle est corrigée](docs/preuves-gitops.md)
-- [Perte d'un nœud worker : test du 2 décembre, minute par minute](docs/preuves-panne.md)
+- [Perte d'un nœud worker : tests des 2 et 12 décembre](docs/preuves-panne.md)
 - [MongoDB : persistance des données, Secret chiffré, comportement en cas de panne](docs/preuves-mongodb.md)
+- [Charts Helm : `helm lint` sans erreur sur les six charts](docs/preuves-helm.md)
 - [Sécurité : profil restricted, utilisateur non-root, système de fichiers en lecture seule, isolation réseau, carte servie par la Gateway](docs/preuves-securite.md)
