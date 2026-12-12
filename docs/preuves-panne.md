@@ -4,6 +4,8 @@ Test fait le 2 décembre 2026 sur le cluster de démonstration (un control-plane
 
 Avant de couper, on écrit un document marqueur dans MongoDB. On le relit après la panne pour vérifier que les données ont survécu. Les lectures se font avec les identifiants du Secret, sans jamais les afficher.
 
+Un second test, fait le 12 décembre sur un worker qui n'héberge pas MongoDB, est à la fin de ce fichier.
+
 ## Ce qui s'est passé
 
 | Heure | Événement |
@@ -243,6 +245,161 @@ fleetman-web-app-597c846bf8-k6pz6              1/1     Running   0          24m 
 ]
 preuve.panne : 1 documents
 test.vehiclePosition : 14815 documents
+```
+
+</details>
+
+## Deuxième test, 12 décembre : un worker sans MongoDB
+
+Le premier test coupe le nœud qui porte MongoDB, ce qui fige la carte. Pour voir l'autre cas, on a refait la panne sur un worker qui n'héberge ni MongoDB ni le proxy Envoy de la Gateway. Un script, `test-panne-worker.sh`, choisit le nœud, le coupe avec `docker stop`, puis interroge l'application par la Gateway pendant sept minutes : la page d'accueil, cinq appels à `/api/vehicles/` et la position la plus récente renvoyée par l'API.
+
+Le nœud coupé est `fleetman-worker`. Il portait un tracker et une des deux API Gateway. MongoDB était sur `fleetman-worker2` et le proxy Envoy sur `fleetman-worker3`.
+
+| Heure (Paris) | Événement |
+|---|---|
+| 21:57:56 | Arrêt de `fleetman-worker` |
+| 21:58:41 | Premier relevé. Kubernetes voit encore le nœud `Ready`, 2 appels sur 5 aboutissent |
+| 21:59:19 | Le nœud passe en `NotReady`. À partir de ce relevé, 5 appels sur 5 aboutissent |
+| 21:59:19 à 22:06:52 | 13 relevés d'affilée à 5/5, et la position la plus récente avance à chaque relevé |
+| vers 22:04 | Après le délai de cinq minutes, une API Gateway et un tracker sont recréés sur `fleetman-worker3` |
+| 22:06:53 | Redémarrage de `fleetman-worker` |
+
+La page d'accueil a répondu 200 aux 17 relevés. Pendant la panne, l'application est restée utilisable avec un seul réplica de l'API Gateway et du tracker sur les nœuds restants, et MongoDB, intact sur `fleetman-worker2`, a continué à enregistrer les positions. Les horodatages renvoyés par l'API sont en UTC, une heure de moins que l'heure de Paris.
+
+Trois relevés sur 17 ne sont pas à 5/5 :
+
+- 21:57:55, avant la panne : 4/5. Une requête a dépassé le délai de 4 secondes de `curl`, la mesure a donc un peu de bruit.
+- 21:58:41, 45 secondes après l'arrêt : 2/5. Kubernetes n'avait pas encore déclaré le nœud perdu, et une partie des requêtes partait probablement encore vers les Pods du nœud coupé.
+- 22:07:32, 39 secondes après le retour du nœud : 3/5. On n'a pas vérifié la cause.
+
+Ce test complète le premier. Quand le nœud perdu n'héberge pas MongoDB, les composants à deux réplicas répartis sur des nœuds différents suffisent à garder l'application disponible. MongoDB reste le seul composant dont la panne du nœud arrête la carte.
+
+### Sorties complètes
+
+<details>
+<summary>Afficher la sortie du script</summary>
+
+```
+== Test de panne d'un worker sans MongoDB : sam. 12 déc. 2026 21:57:28
+MongoDB tourne sur  : fleetman-worker2
+Proxy Envoy sur      : fleetman-worker3 
+Worker qui sera coupe: fleetman-worker (1 pod(s) web-app/tracker dessus)
+
+== AVANT : noeuds
+NAME                     STATUS   ROLES           AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE                       KERNEL-VERSION            CONTAINER-RUNTIME
+fleetman-control-plane   Ready    control-plane   15d   v1.37.0   172.24.0.2    <none>        Debian GNU/Linux 13 (trixie)   7.0.14-linuxkit (arm64)   containerd://2.3.4
+fleetman-worker          Ready    <none>          15d   v1.37.0   172.24.0.3    <none>        Debian GNU/Linux 13 (trixie)   7.0.14-linuxkit (arm64)   containerd://2.3.4
+fleetman-worker2         Ready    <none>          15d   v1.37.0   172.24.0.7    <none>        Debian GNU/Linux 13 (trixie)   7.0.14-linuxkit (arm64)   containerd://2.3.4
+fleetman-worker3         Ready    <none>          15d   v1.37.0   172.24.0.4    <none>        Debian GNU/Linux 13 (trixie)   7.0.14-linuxkit (arm64)   containerd://2.3.4
+
+== AVANT : pods
+NAME                                          READY   STATUS    RESTARTS       AGE     IP           NODE               NOMINATED NODE   READINESS GATES
+fleetman-api-gateway-6668c6656-8tnqr          1/1     Running   6 (18m ago)    4d12h   10.244.3.8   fleetman-worker2   <none>           <none>
+fleetman-api-gateway-6668c6656-mgf67          1/1     Running   5 (18m ago)    4d12h   10.244.1.4   fleetman-worker    <none>           <none>
+fleetman-mongodb-5858c97c47-8gqlv             1/1     Running   6 (18m ago)    4d12h   10.244.3.7   fleetman-worker2   <none>           <none>
+fleetman-position-simulator-dc6658b79-dnnfc   1/1     Running   6 (18m ago)    4d12h   10.244.3.3   fleetman-worker2   <none>           <none>
+fleetman-position-tracker-d7d8f8488-jbzf4     1/1     Running   6 (18m ago)    4d12h   10.244.1.5   fleetman-worker    <none>           <none>
+fleetman-position-tracker-d7d8f8488-trjht     1/1     Running   6 (18m ago)    4d12h   10.244.3.5   fleetman-worker2   <none>           <none>
+fleetman-queue-878f867b7-zpvps                1/1     Running   6 (18m ago)    4d12h   10.244.3.2   fleetman-worker2   <none>           <none>
+fleetman-web-app-7bcc4bb7d5-l86xb             1/1     Running   15 (18m ago)   4d12h   10.244.3.6   fleetman-worker2   <none>           <none>
+fleetman-web-app-7bcc4bb7d5-mdml2             1/1     Running   16 (18m ago)   4d12h   10.244.2.4   fleetman-worker3   <none>           <none>
+
+== Etat normal (2 mesures)
+21:57:40 page=200 api=5/5 derniere_position=2026-12-12T20:57:38.890+0000
+         fleetman-control-plane=Ready fleetman-worker=Ready fleetman-worker2=Ready fleetman-worker3=Ready 
+21:57:55 page=200 api=4/5 derniere_position=2026-12-12T20:57:54.800+0000
+         fleetman-control-plane=Ready fleetman-worker=Ready fleetman-worker2=Ready fleetman-worker3=Ready 
+
+== 21:57:56 : docker stop fleetman-worker (panne brutale)
+21:58:41 page=200 api=2/5 derniere_position=aucune
+         fleetman-control-plane=Ready fleetman-worker=Ready fleetman-worker2=Ready fleetman-worker3=Ready 
+21:59:19 page=200 api=5/5 derniere_position=2026-12-12T20:59:19.003+0000
+         fleetman-control-plane=Ready fleetman-worker=NotReady fleetman-worker2=Ready fleetman-worker3=Ready 
+--- pods apres 60 s
+NAME                                          READY   STATUS    RESTARTS       AGE     IP           NODE               NOMINATED NODE   READINESS GATES
+fleetman-api-gateway-6668c6656-8tnqr          1/1     Running   6 (20m ago)    4d12h   10.244.3.8   fleetman-worker2   <none>           <none>
+fleetman-api-gateway-6668c6656-mgf67          1/1     Running   5 (20m ago)    4d12h   10.244.1.4   fleetman-worker    <none>           <none>
+fleetman-mongodb-5858c97c47-8gqlv             1/1     Running   6 (20m ago)    4d12h   10.244.3.7   fleetman-worker2   <none>           <none>
+fleetman-position-simulator-dc6658b79-dnnfc   1/1     Running   6 (20m ago)    4d12h   10.244.3.3   fleetman-worker2   <none>           <none>
+fleetman-position-tracker-d7d8f8488-jbzf4     1/1     Running   6 (20m ago)    4d12h   10.244.1.5   fleetman-worker    <none>           <none>
+fleetman-position-tracker-d7d8f8488-trjht     1/1     Running   6 (20m ago)    4d12h   10.244.3.5   fleetman-worker2   <none>           <none>
+fleetman-queue-878f867b7-zpvps                1/1     Running   6 (20m ago)    4d12h   10.244.3.2   fleetman-worker2   <none>           <none>
+fleetman-web-app-7bcc4bb7d5-l86xb             1/1     Running   15 (20m ago)   4d12h   10.244.3.6   fleetman-worker2   <none>           <none>
+fleetman-web-app-7bcc4bb7d5-mdml2             1/1     Running   16 (20m ago)   4d12h   10.244.2.4   fleetman-worker3   <none>           <none>
+21:59:55 page=200 api=5/5 derniere_position=2026-12-12T20:59:54.246+0000
+         fleetman-control-plane=Ready fleetman-worker=NotReady fleetman-worker2=Ready fleetman-worker3=Ready 
+22:00:31 page=200 api=5/5 derniere_position=2026-12-12T21:00:30.617+0000
+         fleetman-control-plane=Ready fleetman-worker=NotReady fleetman-worker2=Ready fleetman-worker3=Ready 
+22:01:09 page=200 api=5/5 derniere_position=2026-12-12T21:01:08.812+0000
+         fleetman-control-plane=Ready fleetman-worker=NotReady fleetman-worker2=Ready fleetman-worker3=Ready 
+22:01:45 page=200 api=5/5 derniere_position=2026-12-12T21:01:44.911+0000
+         fleetman-control-plane=Ready fleetman-worker=NotReady fleetman-worker2=Ready fleetman-worker3=Ready 
+22:02:22 page=200 api=5/5 derniere_position=2026-12-12T21:02:21.588+0000
+         fleetman-control-plane=Ready fleetman-worker=NotReady fleetman-worker2=Ready fleetman-worker3=Ready 
+22:02:59 page=200 api=5/5 derniere_position=2026-12-12T21:02:58.901+0000
+         fleetman-control-plane=Ready fleetman-worker=NotReady fleetman-worker2=Ready fleetman-worker3=Ready 
+22:03:36 page=200 api=5/5 derniere_position=2026-12-12T21:03:35.217+0000
+         fleetman-control-plane=Ready fleetman-worker=NotReady fleetman-worker2=Ready fleetman-worker3=Ready 
+22:04:19 page=200 api=5/5 derniere_position=2026-12-12T21:04:18.230+0000
+         fleetman-control-plane=Ready fleetman-worker=NotReady fleetman-worker2=Ready fleetman-worker3=Ready 
+22:04:57 page=200 api=5/5 derniere_position=2026-12-12T21:04:56.830+0000
+         fleetman-control-plane=Ready fleetman-worker=NotReady fleetman-worker2=Ready fleetman-worker3=Ready 
+22:05:34 page=200 api=5/5 derniere_position=2026-12-12T21:05:33.970+0000
+         fleetman-control-plane=Ready fleetman-worker=NotReady fleetman-worker2=Ready fleetman-worker3=Ready 
+22:06:12 page=200 api=5/5 derniere_position=2026-12-12T21:06:12.411+0000
+         fleetman-control-plane=Ready fleetman-worker=NotReady fleetman-worker2=Ready fleetman-worker3=Ready 
+22:06:52 page=200 api=5/5 derniere_position=2026-12-12T21:06:52.666+0000
+         fleetman-control-plane=Ready fleetman-worker=NotReady fleetman-worker2=Ready fleetman-worker3=Ready 
+
+== Pods apres 420 s de panne
+NAME                                          READY   STATUS        RESTARTS       AGE     IP           NODE               NOMINATED NODE   READINESS GATES
+fleetman-api-gateway-6668c6656-5xrxz          1/1     Running       0              3m5s    10.244.2.7   fleetman-worker3   <none>           <none>
+fleetman-api-gateway-6668c6656-8tnqr          1/1     Running       6 (27m ago)    4d12h   10.244.3.8   fleetman-worker2   <none>           <none>
+fleetman-api-gateway-6668c6656-mgf67          1/1     Terminating   5 (27m ago)    4d12h   10.244.1.4   fleetman-worker    <none>           <none>
+fleetman-mongodb-5858c97c47-8gqlv             1/1     Running       6 (27m ago)    4d12h   10.244.3.7   fleetman-worker2   <none>           <none>
+fleetman-position-simulator-dc6658b79-dnnfc   1/1     Running       6 (27m ago)    4d12h   10.244.3.3   fleetman-worker2   <none>           <none>
+fleetman-position-tracker-d7d8f8488-ffjwd     1/1     Running       0              3m5s    10.244.2.9   fleetman-worker3   <none>           <none>
+fleetman-position-tracker-d7d8f8488-jbzf4     1/1     Terminating   6 (27m ago)    4d12h   10.244.1.5   fleetman-worker    <none>           <none>
+fleetman-position-tracker-d7d8f8488-trjht     1/1     Running       6 (27m ago)    4d12h   10.244.3.5   fleetman-worker2   <none>           <none>
+fleetman-queue-878f867b7-zpvps                1/1     Running       6 (27m ago)    4d12h   10.244.3.2   fleetman-worker2   <none>           <none>
+fleetman-web-app-7bcc4bb7d5-l86xb             1/1     Running       15 (27m ago)   4d12h   10.244.3.6   fleetman-worker2   <none>           <none>
+fleetman-web-app-7bcc4bb7d5-mdml2             1/1     Running       16 (27m ago)   4d12h   10.244.2.4   fleetman-worker3   <none>           <none>
+
+== Noeuds pendant la panne
+NAME                     STATUS     ROLES           AGE   VERSION
+fleetman-control-plane   Ready      control-plane   15d   v1.37.0
+fleetman-worker          NotReady   <none>          15d   v1.37.0
+fleetman-worker2         Ready      <none>          15d   v1.37.0
+fleetman-worker3         Ready      <none>          15d   v1.37.0
+
+== 22:06:53 : docker start fleetman-worker
+node/fleetman-worker condition met
+
+== Apres le retour du noeud
+22:07:32 page=200 api=3/5 derniere_position=2026-12-12T21:07:31.931+0000
+         fleetman-control-plane=Ready fleetman-worker=Ready fleetman-worker2=Ready fleetman-worker3=Ready 
+NAME                     STATUS   ROLES           AGE   VERSION
+fleetman-control-plane   Ready    control-plane   15d   v1.37.0
+fleetman-worker          Ready    <none>          15d   v1.37.0
+fleetman-worker2         Ready    <none>          15d   v1.37.0
+fleetman-worker3         Ready    <none>          15d   v1.37.0
+NAME                                          READY   STATUS    RESTARTS       AGE     IP           NODE               NOMINATED NODE   READINESS GATES
+fleetman-api-gateway-6668c6656-5xrxz          1/1     Running   0              3m44s   10.244.2.7   fleetman-worker3   <none>           <none>
+fleetman-api-gateway-6668c6656-8tnqr          1/1     Running   6 (28m ago)    4d12h   10.244.3.8   fleetman-worker2   <none>           <none>
+fleetman-mongodb-5858c97c47-8gqlv             1/1     Running   6 (28m ago)    4d12h   10.244.3.7   fleetman-worker2   <none>           <none>
+fleetman-position-simulator-dc6658b79-dnnfc   1/1     Running   6 (28m ago)    4d12h   10.244.3.3   fleetman-worker2   <none>           <none>
+fleetman-position-tracker-d7d8f8488-ffjwd     1/1     Running   0              3m44s   10.244.2.9   fleetman-worker3   <none>           <none>
+fleetman-position-tracker-d7d8f8488-trjht     1/1     Running   6 (28m ago)    4d12h   10.244.3.5   fleetman-worker2   <none>           <none>
+fleetman-queue-878f867b7-zpvps                1/1     Running   6 (28m ago)    4d12h   10.244.3.2   fleetman-worker2   <none>           <none>
+fleetman-web-app-7bcc4bb7d5-l86xb             1/1     Running   15 (28m ago)   4d12h   10.244.3.6   fleetman-worker2   <none>           <none>
+fleetman-web-app-7bcc4bb7d5-mdml2             1/1     Running   16 (28m ago)   4d12h   10.244.2.4   fleetman-worker3   <none>           <none>
+
+== RESUME
+Mesures                    : 17
+Page d'accueil en 200      : 17/17
+API 5/5 en 200             : 14/17
+API au moins 1 reponse 200 : 17/17
+Fichier de preuve          : /Users/imd/Documents/4kube-preuves/08-panne-worker-sans-mongodb.txt
 ```
 
 </details>
