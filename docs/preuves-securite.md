@@ -96,3 +96,65 @@ command terminated with exit code 1
 
 L'API Gateway répond. MongoDB et internet non : le nom se résout (DNS autorisé),
 mais la connexion n'aboutit pas.
+
+## Accès à la web-app par la Gateway seulement
+
+Test du 11 décembre sur le même cluster, Envoy Gateway installé avec Helm, puis
+`manifests/gateway/` et `manifests/networkpolicies/` appliqués :
+
+```
+$ helm list -n envoy-gateway-system
+NAME	NAMESPACE           	REVISION	UPDATED                              	STATUS  	CHART              	APP VERSION
+eg  	envoy-gateway-system	1       	2026-12-11 19:02:12.8302852 +0100 CET	deployed	gateway-helm-v1.8.0	v1.8.0
+
+$ kubectl get gateway -n fleetman
+NAME       CLASS           ADDRESS         PROGRAMMED   AGE
+fleetman   envoy-gateway   10.96.187.194   True         8m14s
+
+$ kubectl get pods -n envoy-gateway-system --show-labels
+NAME                                                READY   STATUS    RESTARTS   AGE     LABELS
+envoy-fleetman-fleetman-df713107-86485dc94d-sp9cd   2/2     Running   0          7m58s   app.kubernetes.io/component=proxy,app.kubernetes.io/managed-by=envoy-gateway,app.kubernetes.io/name=envoy,gateway.envoyproxy.io/owning-gateway-name=fleetman,gateway.envoyproxy.io/owning-gateway-namespace=fleetman,pod-template-hash=86485dc94d
+envoy-gateway-7df4df847c-qrs89                      1/1     Running   0          8m13s   app.kubernetes.io/instance=eg,app.kubernetes.io/name=gateway-helm,control-plane=envoy-gateway,pod-template-hash=7df4df847c
+```
+
+Par un port-forward sur le Service du proxy, la page et l'API répondent, et la
+carte affiche les véhicules en mouvement (les `curl.exe` sont lancés depuis
+PowerShell) :
+
+```
+$ kubectl port-forward -n envoy-gateway-system svc/envoy-fleetman-fleetman-df713107 8080:80
+
+> curl.exe -s -o NUL -w "%{http_code}`n" http://localhost:8080/
+200
+> curl.exe -s http://localhost:8080/api/vehicles/
+[{"name":"Electronics Pcb Rush Deliveries","lat":53.3690160,"longitude":-1.5017030,"timestamp":"2026-12-11T18:12:32.436+0000","speed":14.973671729199861},{"name...
+```
+
+![La carte servie par la Gateway sur http://localhost:8888](captures/carte-via-gateway.png)
+
+Depuis un Pod du namespace `default`, la web-app n'est pas joignable
+directement, mais elle l'est en passant par le proxy :
+
+```
+$ kubectl run np-test -n default --image=busybox:1.36 --restart=Never --rm -i --command -- wget -T 3 -O /dev/null http://fleetman-web-app.fleetman.svc.cluster.local/
+Connecting to fleetman-web-app.fleetman.svc.cluster.local (10.96.245.65:80)
+wget: download timed out
+pod "np-test" deleted from default namespace
+
+$ kubectl run np-test2 -n default --image=busybox:1.36 --restart=Never --rm -i --command -- wget -T 3 -O /dev/null http://envoy-fleetman-fleetman-df713107.envoy-gateway-system.svc.cluster.local/
+Connecting to envoy-fleetman-fleetman-df713107.envoy-gateway-system.svc.cluster.local (10.96.187.194:80)
+saving to '/dev/null'
+null                 100% |********************************|   598  0:00:00 ETA
+'/dev/null' saved
+pod "np-test2" deleted from default namespace
+```
+
+Un Pod de `envoy-gateway-system` qui porte seulement l'ancien label
+`app.kubernetes.io/name: envoy` est refusé :
+
+```
+$ kubectl run np-test3 -n envoy-gateway-system --image=busybox:1.36 --labels=app.kubernetes.io/name=envoy --restart=Never --rm -i --command -- wget -T 3 -O /dev/null http://fleetman-web-app.fleetman.svc.cluster.local/
+Connecting to fleetman-web-app.fleetman.svc.cluster.local (10.96.245.65:80)
+wget: download timed out
+pod "np-test3" deleted from envoy-gateway-system namespace
+```
