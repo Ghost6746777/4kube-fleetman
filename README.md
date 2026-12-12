@@ -13,29 +13,11 @@ Dépôt distant (privé) : https://github.com/Ghost6746777/4kube-fleetman
 
 ## Architecture
 
-```
-                      navigateur
-                          │
-                          ▼
-   envoy-gateway-system   Envoy Gateway (Gateway + HTTPRoute)
-                          │
-   ┌──────────────────────┼──────────────────────────── namespace fleetman ─┐
-   │                      ▼                                                 │
-   │               fleetman-web-app (nginx, 2 réplicas)                     │
-   │                      │  /api/                                          │
-   │                      ▼                                                 │
-   │               fleetman-api-gateway (2 réplicas)                        │
-   │                      │                                                 │
-   │                      ▼                                                 │
-   │  position-simulator ──► queue (ActiveMQ) ──► position-tracker ──► mongodb │
-   │     (1 réplica)          (1 réplica)          (2 réplicas)      (1, PVC) │
-   └─────────────────────────────────────────────────────────────────────────┘
+L'application tourne dans le namespace `fleetman`. Le simulateur (1 réplica) envoie en continu des positions fictives à la queue ActiveMQ (1 réplica). Le tracker (2 réplicas) les lit, les enregistre dans MongoDB (1 réplica, avec un volume persistant) et les expose en REST. L'API Gateway (2 réplicas) interroge le tracker. La web-app (nginx, 2 réplicas) sert l'interface et relaie les appels `/api/` vers l'API Gateway.
 
-   argocd        Argo CD : lit ce dépôt et déploie tout le reste
-   kube-system   contrôleur Sealed Secrets : déchiffre le Secret de MongoDB
-```
+Seule la Gateway est joignable depuis l'extérieur du cluster : tous les Services de `fleetman` sont en ClusterIP. Le proxy Envoy qui la porte tourne dans `envoy-gateway-system` et envoie tout le trafic à la web-app.
 
-Le simulateur envoie en continu des positions fictives à la queue. Le tracker les lit, les enregistre dans MongoDB et les expose en REST. L'API Gateway interroge le tracker, et la web-app relaie les appels `/api/` vers elle. Seule la Gateway est joignable depuis l'extérieur du cluster : tous les Services du namespace sont en ClusterIP.
+Deux outils tournent à côté de l'application. Argo CD, dans le namespace `argocd`, lit ce dépôt et déploie tout le reste. Le contrôleur Sealed Secrets, dans `kube-system`, déchiffre le Secret de MongoDB.
 
 ## Organisation du dépôt
 
